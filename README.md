@@ -1,7 +1,6 @@
 # LOXVLT — Zero-Knowledge Android Password Manager
 
-**Founder & Developer:** Biplab Ghosh  
-**Email:** `biplabghosh.97@gmail.com`  
+**Founder & Developer:** Viplab    
 **LinkedIn:** https://www.linkedin.com/in/biplab-ghosh-1a8519206  
 **Telegram:** https://t.me/BiplabGhosh95  
 
