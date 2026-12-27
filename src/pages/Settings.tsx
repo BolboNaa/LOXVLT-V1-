@@ -5,11 +5,14 @@ import {
   Clipboard,
   Clock,
   Download,
+  Eye,
+  EyeOff,
   FileText,
   Info,
   LogOut,
   Palette,
   RefreshCw,
+  Share2,
   Shield,
   Trash2,
   User,
@@ -17,6 +20,7 @@ import {
 import { useLoxvlt } from '../store/useLoxvltStore';
 import { exportEncryptedBackupJson, triggerBackupDownload } from '../services/backupService';
 import { SheetModal, Toggle } from '../components/common/UiPrimitives';
+import { ShareCredentialsModal } from '../components/settings/ShareCredentialsModal';
 
 export const Settings: React.FC = () => {
   const {
@@ -35,11 +39,13 @@ export const Settings: React.FC = () => {
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [accountPwd, setAccountPwd] = useState('');
+  const [showDelPwd, setShowDelPwd] = useState(false);
   const [confirmWord, setConfirmWord] = useState('');
   const [delBusy, setDelBusy] = useState(false);
   const [delErr, setDelErr] = useState<string | null>(null);
   const [clipOpen, setClipOpen] = useState(false);
   const [revealOpen, setRevealOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
 
   const appVersion = import.meta.env.VITE_APP_VERSION || '1.0.0';
 
@@ -183,6 +189,23 @@ export const Settings: React.FC = () => {
             <span className="text-xs font-semibold text-emerald-300">
               {preferences.revealSeconds} sec
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShareOpen(true)}
+            className="w-full px-4 py-3.5 flex items-center justify-between cursor-pointer hover:bg-[var(--bg-card-hover)]"
+          >
+            <div className="flex items-center gap-3">
+              <Share2 className="w-4 h-4 text-emerald-400" />
+              <div className="text-left">
+                <div className="text-sm font-semibold">Share Selective Credentials</div>
+                <div className="text-[11px] text-[var(--text-muted)]">
+                  Encrypted link via Gmail or trusted chat
+                </div>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[var(--text-muted)]" />
           </button>
 
           <button
@@ -344,30 +367,56 @@ export const Settings: React.FC = () => {
             envelopes, profile, local cache, and Supabase authentication account.
           </div>
           {delErr && (
-            <div className="rounded-xl border border-rose-500/50 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
+            <div className="rounded-xl border border-rose-500/50 bg-rose-500/15 px-3 py-2 text-xs text-rose-200 leading-relaxed">
               {delErr}
             </div>
           )}
-          <input
-            type="password"
-            className="lox-input"
-            placeholder="Confirm your Supabase account password"
-            value={accountPwd}
-            onChange={(e) => setAccountPwd(e.target.value)}
-            required
-          />
-          <input
-            className="lox-input font-mono"
-            placeholder='Type "DELETE" to confirm'
-            value={confirmWord}
-            onChange={(e) => setConfirmWord(e.target.value)}
-            required
-          />
+          <div>
+            <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+              Supabase Account Login Password <span className="text-amber-300">(NOT Master Password)</span>
+            </label>
+            <div className="relative">
+              <input
+                type={showDelPwd ? 'text' : 'password'}
+                className="lox-input pr-11"
+                placeholder={`Password for ${user?.email ?? 'your email'}`}
+                value={accountPwd}
+                onChange={(e) => setAccountPwd(e.target.value)}
+                autoComplete="current-password"
+                required
+              />
+              <button
+                type="button"
+                onClick={() => setShowDelPwd((v) => !v)}
+                aria-label={showDelPwd ? 'Hide password' : 'Show password'}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] cursor-pointer"
+              >
+                {showDelPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+          </div>
+          <div>
+            <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+              Type <strong>DELETE</strong> to confirm
+            </label>
+            <input
+              className="lox-input font-mono uppercase"
+              placeholder='Type "DELETE" to confirm'
+              value={confirmWord}
+              onChange={(e) => setConfirmWord(e.target.value)}
+              autoCapitalize="characters"
+              autoCorrect="off"
+              spellCheck={false}
+              required
+            />
+          </div>
           <button type="submit" disabled={delBusy} className="lox-btn-danger w-full">
             {delBusy ? 'Deleting Everything…' : 'Permanently Delete My Account'}
           </button>
         </form>
       </SheetModal>
+
+      <ShareCredentialsModal open={shareOpen} onClose={() => setShareOpen(false)} />
     </div>
   );
 };

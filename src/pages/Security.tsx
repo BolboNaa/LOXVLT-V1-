@@ -16,11 +16,13 @@ import {
 import {
   checkPasswordBreachKAnonymity,
   computeSecurityAudit,
+  type CredentialRecord,
 } from '../security';
 import { useLoxvlt } from '../store/useLoxvltStore';
 import { ScoreRing, SheetModal, Toggle } from '../components/common/UiPrimitives';
 import { RecoverySetup } from '../components/security/RecoverySetup';
 import { DevicePairingModal } from '../components/security/DevicePairingModal';
+import { AddCredential } from '../components/vault/AddCredential';
 
 export const Security: React.FC = () => {
   const {
@@ -54,6 +56,7 @@ export const Security: React.FC = () => {
   const [autoLockOpen, setAutoLockOpen] = useState(false);
   const [breachBusy, setBreachBusy] = useState(false);
   const [breachResults, setBreachResults] = useState<Record<string, number> | null>(null);
+  const [editingCred, setEditingCred] = useState<CredentialRecord | null>(null);
 
   const activeDevices = trustedDevices.filter((d) => !d.revokedAt);
 
@@ -333,18 +336,36 @@ export const Security: React.FC = () => {
                 No matches found via HIBP k-anonymity (only 5-char SHA-1 prefixes sent).
               </span>
             ) : (
-              <div className="space-y-1 text-rose-300">
+              <div className="space-y-2 text-rose-300">
                 <div className="font-semibold">
                   {Object.keys(breachResults).length} credential(s) found in public breaches:
                 </div>
-                {Object.entries(breachResults).map(([id, count]) => {
-                  const rec = credentials.find((c) => c.id === id);
-                  return (
-                    <div key={id}>
-                      • {rec?.data.serviceName ?? 'Account'} ({count.toLocaleString()} occurrences)
-                    </div>
-                  );
-                })}
+                <div className="space-y-1.5">
+                  {Object.entries(breachResults).map(([id, count]) => {
+                    const rec = credentials.find((c) => c.id === id);
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        disabled={!rec}
+                        onClick={() => rec && setEditingCred(rec)}
+                        className="w-full rounded-xl border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 px-3 py-2 flex items-center justify-between gap-2 text-left cursor-pointer disabled:opacity-50"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-rose-100 truncate">
+                            {rec?.data.serviceName ?? 'Account'}
+                          </div>
+                          <div className="text-[10px] text-rose-300/85">
+                            {count.toLocaleString()} breach occurrences
+                          </div>
+                        </div>
+                        <span className="text-[11px] font-semibold text-rose-200 shrink-0">
+                          Fix →
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>
@@ -356,19 +377,86 @@ export const Security: React.FC = () => {
             All local security checks passed!
           </div>
         ) : (
-          audit.recommendations.map((rec) => (
-            <div key={rec.id} className="lox-card p-3.5 flex items-start gap-2.5">
-              {rec.severity === 'high' ? (
-                <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-              ) : (
-                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-              )}
-              <div>
-                <div className="text-xs font-semibold">{rec.title}</div>
-                <div className="text-[11px] text-[var(--text-muted)] mt-0.5">{rec.description}</div>
+          audit.recommendations.map((rec) => {
+            const affectedIds =
+              rec.id === 'weak-pwds'
+                ? audit.weakIds
+                : rec.id === 'reused-pwds'
+                  ? Array.from(new Set(audit.reusedGroups.flat()))
+                  : rec.id === 'old-pwds'
+                    ? audit.oldIds
+                    : [];
+            const affectedCreds = affectedIds
+              .map((id) => credentials.find((c) => c.id === id))
+              .filter((c): c is CredentialRecord => Boolean(c));
+
+            const isRecoveryAction = rec.id === 'rec-key';
+            const isAutoLockAction = rec.id === 'autolock';
+
+            return (
+              <div key={rec.id} className="lox-card p-3.5 space-y-2.5">
+                <div
+                  role={isRecoveryAction || isAutoLockAction ? 'button' : undefined}
+                  tabIndex={isRecoveryAction || isAutoLockAction ? 0 : undefined}
+                  onClick={() => {
+                    if (isRecoveryAction) setRotateRecOpen(true);
+                    else if (isAutoLockAction) setAutoLockOpen(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      if (isRecoveryAction) setRotateRecOpen(true);
+                      else if (isAutoLockAction) setAutoLockOpen(true);
+                    }
+                  }}
+                  className={`flex items-start justify-between gap-2.5 ${
+                    isRecoveryAction || isAutoLockAction ? 'cursor-pointer' : ''
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5">
+                    {rec.severity === 'high' ? (
+                      <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    )}
+                    <div>
+                      <div className="text-xs font-semibold">{rec.title}</div>
+                      <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                        {rec.description}
+                      </div>
+                    </div>
+                  </div>
+                  {(isRecoveryAction || isAutoLockAction) && (
+                    <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0 mt-0.5" />
+                  )}
+                </div>
+
+                {affectedCreds.length > 0 && (
+                  <div className="space-y-1.5 pl-6">
+                    {affectedCreds.map((cred) => (
+                      <button
+                        key={cred.id}
+                        type="button"
+                        onClick={() => setEditingCred(cred)}
+                        className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] hover:border-cyan-400/50 px-3 py-2 flex items-center justify-between gap-2 text-left cursor-pointer transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold truncate">
+                            {cred.data.serviceName}
+                          </div>
+                          <div className="text-[10px] text-[var(--text-muted)] truncate">
+                            {cred.data.username || cred.data.userId || cred.data.websiteUrl || 'Tap to edit password'}
+                          </div>
+                        </div>
+                        <span className="text-[11px] font-semibold text-cyan-400 shrink-0">
+                          Fix →
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
-            </div>
-          ))
+            );
+          })
         )}
       </section>
 
@@ -523,6 +611,11 @@ export const Security: React.FC = () => {
       </SheetModal>
 
       <DevicePairingModal open={pairingOpen} onClose={() => setPairingOpen(false)} />
+      <AddCredential
+        open={Boolean(editingCred)}
+        existing={editingCred}
+        onClose={() => setEditingCred(null)}
+      />
     </div>
   );
 };

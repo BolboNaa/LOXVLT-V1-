@@ -12,16 +12,19 @@ import {
   createPairingQrPayload,
   decryptCategoryRecord,
   decryptCredentialRecord,
+  decryptSharedCredentials,
   decryptVaultMeta,
   deriveVaultSubKeys,
   encryptCategoryRecord,
   encryptCredentialRecord,
+  encryptSharedCredentials,
   encryptVaultMeta,
   evaluateMasterPassword,
   generateEcdhKeyPair,
   generateRecoveryCode,
   generateRecoveryPhrase,
   generateSecurePassword,
+  generateSharePasscode,
   generateUuid,
   generateVaultDek,
   importAesGcmKey,
@@ -370,5 +373,31 @@ describe('LOXVLT Local Security Engine', () => {
       trustedDeviceCount: 1,
     });
     expect(audit.score).toBe(100);
+  });
+
+  it('encrypts and decrypts selective shared credentials with PBKDF2 + AES-256-GCM', async () => {
+    const passcode = generateSharePasscode();
+    expect(passcode).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+
+    const token = await encryptSharedCredentials(
+      [
+        {
+          serviceName: 'YouTube - Biplab',
+          username: 'biplab@gmail.com',
+          password: 'Shared!Strong#Pass99',
+        },
+      ],
+      passcode,
+      'Biplab Ghosh'
+    );
+    expect(token).not.toContain('Shared!Strong');
+    expect(token).not.toContain('biplab@gmail.com');
+
+    const dec = await decryptSharedCredentials(token, passcode);
+    expect(dec.senderLabel).toBe('Biplab Ghosh');
+    expect(dec.items).toHaveLength(1);
+    expect(dec.items[0].password).toBe('Shared!Strong#Pass99');
+
+    await expect(decryptSharedCredentials(token, 'WRONG-CODE-1234')).rejects.toThrow();
   });
 });

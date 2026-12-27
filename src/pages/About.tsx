@@ -2,6 +2,7 @@ import React from 'react';
 import { ArrowLeft, Mail, ShieldCheck } from 'lucide-react';
 import { useLoxvlt } from '../store/useLoxvltStore';
 import { BrandLogo } from '../components/common/BrandLogo';
+import founderPhoto from '../assets/biplab-ghosh.jpg';
 
 /**
  * About LOXVLT & Developer page featuring founder details and embedded LinkedIn & Telegram logos.
@@ -36,17 +37,29 @@ export const About: React.FC = () => {
         <p className="text-xs text-[var(--text-secondary)] leading-relaxed max-w-sm">
           LOXVLT is built with strict privacy-by-design architecture: AES-256-GCM authenticated
           encryption, Argon2id key derivation, Android Keystore hardware-backed key protection, and
-          24-word BIP-39 recovery.
+          offline recovery keys (LV1 code &amp; 24-word BIP-39).
         </p>
       </div>
 
       {/* Founder & Developer Card */}
       <section className="lox-card p-5 space-y-4">
-        <div>
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-cyan-400">
-            Founder & Developer
+        <div className="flex items-center gap-4">
+          <div className="relative w-20 h-20 shrink-0 rounded-full p-[2px] bg-gradient-to-br from-cyan-400 via-blue-500 to-violet-500 shadow-lg">
+            <img
+              src={founderPhoto}
+              alt="Biplab Ghosh — Founder & Developer"
+              className="w-full h-full rounded-full object-cover object-top bg-slate-900"
+            />
           </div>
-          <h2 className="text-2xl font-extrabold tracking-tight mt-0.5">Biplab Ghosh</h2>
+          <div className="min-w-0">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-cyan-400">
+              Founder &amp; Developer
+            </div>
+            <h2 className="text-2xl font-extrabold tracking-tight mt-0.5 leading-tight">
+              Biplab Ghosh
+            </h2>
+            <p className="text-[11px] text-[var(--text-muted)] mt-0.5">Creator of LOXVLT</p>
+          </div>
         </div>
 
         <a

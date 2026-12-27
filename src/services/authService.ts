@@ -92,13 +92,28 @@ export async function getCurrentSession(): Promise<Session | null> {
  * Re-authenticate the current user before high-risk actions (e.g. account deletion).
  */
 export async function reauthenticateWithPassword(email: string, password: string): Promise<void> {
+  if (!password) {
+    throw new Error('Enter your Supabase account login password.');
+  }
   const sb = getSupabase();
-  const { error } = await sb.auth.signInWithPassword({
+  const reauthPromise = sb.auth.signInWithPassword({
     email: email.trim(),
     password,
   });
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    globalThis.setTimeout(
+      () => reject(new Error('Verification timed out. Check your internet connection and retry.')),
+      15000
+    );
+  });
+  const { error } = await Promise.race([reauthPromise, timeoutPromise]);
   if (error) {
-    throw new Error('Account password verification failed.');
+    if (/invalid login credentials/i.test(error.message)) {
+      throw new Error(
+        'Incorrect Supabase account password. Enter your email login password (NOT your vault Master Password).'
+      );
+    }
+    throw new Error(`Password verification failed: ${error.message}`);
   }
 }
 

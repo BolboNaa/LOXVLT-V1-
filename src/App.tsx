@@ -1,8 +1,10 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { LoxvltProvider, useLoxvlt } from './store/useLoxvltStore';
+import { readShareTokenFromHash } from './security';
 import { BrandLogo } from './components/common/BrandLogo';
 import { BottomNav } from './components/common/BottomNav';
 import { ToastBanner } from './components/common/UiPrimitives';
+import { ImportShareModal } from './components/settings/ImportShareModal';
 import { Onboarding } from './pages/Onboarding';
 import { Unlock } from './pages/Unlock';
 import { Home } from './pages/Home';
@@ -14,12 +16,27 @@ import { About } from './pages/About';
 
 const AppRouter: React.FC = () => {
   const { stage, route, toast } = useLoxvlt();
+  const [shareToken, setShareToken] = useState<string | null>(() => readShareTokenFromHash());
+
+  useEffect(() => {
+    const onHash = () => {
+      const tok = readShareTokenFromHash();
+      if (tok) setShareToken(tok);
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  const shareOverlay = shareToken ? (
+    <ImportShareModal token={shareToken} onDismiss={() => setShareToken(null)} />
+  ) : null;
 
   if (stage === 'booting') {
     return (
       <div className="lox-shell flex flex-col items-center justify-center gap-4">
         <BrandLogo variant="mark" className="h-16 animate-pulse" />
         <p className="text-xs text-[var(--text-muted)] tracking-wide">Initializing secure enclave…</p>
+        {shareOverlay}
       </div>
     );
   }
@@ -29,6 +46,7 @@ const AppRouter: React.FC = () => {
       <>
         <ToastBanner toast={toast} />
         <Unlock />
+        {shareOverlay}
       </>
     );
   }
@@ -38,6 +56,7 @@ const AppRouter: React.FC = () => {
       <>
         <ToastBanner toast={toast} />
         <Onboarding />
+        {shareOverlay}
       </>
     );
   }
@@ -54,6 +73,7 @@ const AppRouter: React.FC = () => {
         {route === 'about' && <About />}
       </main>
       <BottomNav />
+      {shareOverlay}
     </div>
   );
 };

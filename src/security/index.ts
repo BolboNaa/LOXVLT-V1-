@@ -8,3 +8,4 @@ export * from './deviceManager';
 export * from './vaultManager';
 export * from './passwordGenerator';
 export * from './passwordAudit';
+export * from './shareCrypto';

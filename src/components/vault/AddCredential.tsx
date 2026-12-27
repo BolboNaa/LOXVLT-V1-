@@ -21,7 +21,7 @@ export const AddCredential: React.FC<AddCredentialProps> = ({
   onClose,
   onSaved,
 }) => {
-  const { categories, vaultMeta, saveCredential, showToast } = useLoxvlt();
+  const { credentials, categories, vaultMeta, saveCredential, showToast } = useLoxvlt();
   const [serviceName, setServiceName] = useState('');
   const [websiteUrl, setWebsiteUrl] = useState('');
   const [username, setUsername] = useState('');
@@ -34,6 +34,37 @@ export const AddCredential: React.FC<AddCredentialProps> = ({
   const [isFavourite, setIsFavourite] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const normalizeName = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+  const extractHost = (raw: string): string => {
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    try {
+      const url = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+      return url.hostname.replace(/^www\./i, '').toLowerCase();
+    } catch {
+      return trimmed.toLowerCase();
+    }
+  };
+
+  const duplicateMatch = serviceName.trim()
+    ? credentials.find(
+        (c) =>
+          c.id !== existing?.id &&
+          normalizeName(c.data.serviceName) === normalizeName(serviceName)
+      )
+    : undefined;
+
+  const sameHostMatches = (() => {
+    const host = extractHost(websiteUrl);
+    if (!host) return [];
+    return credentials.filter(
+      (c) =>
+        c.id !== existing?.id &&
+        c.data.websiteUrl &&
+        extractHost(c.data.websiteUrl) === host
+    );
+  })();
 
   useEffect(() => {
     if (!open) return;
@@ -79,6 +110,12 @@ export const AddCredential: React.FC<AddCredentialProps> = ({
     setError(null);
     if (!serviceName.trim()) {
       setError('App / Website / Service name is required.');
+      return;
+    }
+    if (duplicateMatch) {
+      setError(
+        `A credential named "${duplicateMatch.data.serviceName}" already exists. Use a unique label for multiple accounts — e.g. "${serviceName.trim()} - Biplab" or "${serviceName.trim()} - Rajashree".`
+      );
       return;
     }
     if (!password) {
@@ -138,12 +175,18 @@ export const AddCredential: React.FC<AddCredentialProps> = ({
             App / Website / Service *
           </label>
           <input
-            className="lox-input"
-            placeholder="e.g. GitHub Work, HDFC Banking"
+            className={`lox-input ${duplicateMatch ? 'border-rose-500/60 focus:border-rose-400' : ''}`}
+            placeholder="e.g. YouTube - Biplab, HDFC Banking"
             value={serviceName}
             onChange={(e) => setServiceName(e.target.value)}
             required
           />
+          {duplicateMatch && (
+            <p className="mt-1 text-[11px] text-rose-300 leading-snug">
+              &ldquo;{duplicateMatch.data.serviceName}&rdquo; already exists. Use a unique label
+              for multiple accounts (e.g. <strong>{serviceName.trim()} - Biplab</strong>).
+            </p>
+          )}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -187,6 +230,14 @@ export const AddCredential: React.FC<AddCredentialProps> = ({
             value={websiteUrl}
             onChange={(e) => setWebsiteUrl(e.target.value)}
           />
+          {sameHostMatches.length > 0 && (
+            <p className="mt-1 text-[11px] text-amber-300 leading-snug">
+              You already have {sameHostMatches.length} saved account
+              {sameHostMatches.length > 1 ? 's' : ''} for this site (
+              {sameHostMatches.map((m) => m.data.serviceName).join(', ')}). Keep the label unique
+              (e.g. <em>Site - Person</em>).
+            </p>
+          )}
         </div>
 
         <div className="grid grid-cols-2 gap-3">

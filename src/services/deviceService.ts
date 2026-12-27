@@ -144,8 +144,17 @@ export async function saveDevicePairingEnvelope(params: {
 
 export async function requestRemoteAccountDeletion(): Promise<{ deletedViaEdge: boolean }> {
   const sb = getSupabase();
-  const { error } = await sb.functions.invoke('delete-account', { method: 'POST' });
-  if (!error) return { deletedViaEdge: true };
+  try {
+    const edgePromise = sb.functions.invoke('delete-account', { method: 'POST' });
+    const timeoutPromise = new Promise<{ error: Error }>((resolve) => {
+      globalThis.setTimeout(() => resolve({ error: new Error('Edge function timeout') }), 10000);
+    });
+    const res = await Promise.race([edgePromise, timeoutPromise]);
+    if (!res.error) return { deletedViaEdge: true };
+  } catch {
+    // Fall through to RLS-protected client-side deletion
+  }
+
   // Client-side cascade fallback (Edge Function is required to delete auth.users row)
   const { data: userData } = await sb.auth.getUser();
   const uid = userData.user?.id;

@@ -766,6 +766,19 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!user || !vaultBundle || !subKeysRef.current) {
         throw new Error('Vault is locked.');
       }
+      const cleanName = payload.serviceName.trim();
+      const normalizedName = cleanName.toLowerCase().replace(/\s+/g, ' ');
+      const duplicate = credentials.find(
+        (c) =>
+          c.id !== existing?.id &&
+          c.data.serviceName.trim().toLowerCase().replace(/\s+/g, ' ') === normalizedName
+      );
+      if (duplicate) {
+        throw new Error(
+          `A credential named "${duplicate.data.serviceName}" already exists. Use a unique name for multiple accounts — e.g. "${cleanName} - Biplab" or "${cleanName} - Rajashree".`
+        );
+      }
+
       const now = new Date().toISOString();
       const passwordChanged = existing ? existing.data.password !== payload.password : true;
       const lastChanged =
@@ -784,7 +797,7 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         clientUpdatedAt: now,
         data: {
           schemaVersion: 1,
-          serviceName: payload.serviceName.trim(),
+          serviceName: cleanName,
           websiteUrl: payload.websiteUrl?.trim() || undefined,
           username: payload.username?.trim() || undefined,
           userId: payload.userId?.trim() || undefined,
@@ -816,7 +829,7 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       showToast(synced ? 'Credential encrypted & synced.' : 'Encrypted locally (sync queued).', 'success');
       return record;
     },
-    [showToast, updatePreferences, user, vaultBundle]
+    [credentials, showToast, updatePreferences, user, vaultBundle]
   );
 
   const deleteCredential = useCallback(
@@ -1094,7 +1107,7 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (vaultBundle) {
         await adapter.deleteDeviceKey(`${KEYSTORE_ALIAS_PREFIX}${vaultBundle.vaultId}`).catch(() => undefined);
       }
-      await requestRemoteAccountDeletion();
+      const { deletedViaEdge } = await requestRemoteAccountDeletion();
       await wipeAllLocalEncryptedCache().catch(() => undefined);
       await adapter.clearClipboard().catch(() => undefined);
       localStorage.removeItem('loxvlt_prefs_v1');
@@ -1104,7 +1117,12 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setVaultBundle(null);
       setTrustedDevices([]);
       setStage('welcome');
-      showToast('Account and encrypted cloud vault deleted.', 'success');
+      showToast(
+        deletedViaEdge
+          ? 'Account and encrypted cloud vault permanently deleted.'
+          : 'Vault & encrypted records wiped. Auth login removal requires deploying the delete-account Edge Function.',
+        deletedViaEdge ? 'success' : 'info'
+      );
     },
     [adapter, showToast, user, vaultBundle, wipeEphemeralMemory]
   );

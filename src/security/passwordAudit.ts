@@ -92,8 +92,8 @@ export function computeSecurityAudit(params: {
     recommendations.push({
       id: 'rec-key',
       severity: 'high',
-      title: 'Verify your 24-word recovery key',
-      description: 'Without it, losing your master password permanently locks your vault.',
+      title: 'Set up & verify your Recovery Key',
+      description: 'Without an offline Recovery Key, losing your master password permanently locks your vault.',
     });
   }
   if (weakIds.length > 0) {

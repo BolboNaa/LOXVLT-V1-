@@ -105,10 +105,10 @@ export const Home: React.FC = () => {
 
   return (
     <div className="px-4 pt-5 pb-28 space-y-5 safe-top">
-      {/* Header with Full LOXVLT Logo + Welcome Back */}
-      <header className="space-y-2">
+      {/* Header with prominent Full LOXVLT Logo + compact Welcome Back */}
+      <header className="space-y-2.5">
         <div className="flex items-center justify-between gap-3">
-          <BrandLogo variant="long" className="h-10" />
+          <BrandLogo variant="long" className="h-14 sm:h-16 max-w-[78%] object-contain object-left" />
           <button
             type="button"
             onClick={() => navigate('settings')}
@@ -119,7 +119,9 @@ export const Home: React.FC = () => {
           </button>
         </div>
         <div className="flex items-center justify-between gap-2">
-          <h1 className="text-xl font-extrabold tracking-tight">Welcome Back</h1>
+          <h1 className="text-sm font-semibold text-[var(--text-secondary)] tracking-tight">
+            Welcome Back
+          </h1>
           <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
             <ShieldCheck className="w-3.5 h-3.5 text-cyan-400" />
             <span>Zero-Knowledge · AES-256</span>

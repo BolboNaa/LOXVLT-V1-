@@ -23,6 +23,7 @@ interface ViewCredentialProps {
 
 export const ViewCredential: React.FC<ViewCredentialProps> = ({ record, onClose, onEdit }) => {
   const {
+    credentials,
     categories,
     preferences,
     copySensitive,
@@ -35,6 +36,9 @@ export const ViewCredential: React.FC<ViewCredentialProps> = ({ record, onClose,
   const [revealed, setRevealed] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [hideCountdown, setHideCountdown] = useState<number | null>(null);
+  const [favPending, setFavPending] = useState(false);
+
+  const liveRecord = record ? (credentials.find((c) => c.id === record.id) ?? record) : null;
 
   useEffect(() => {
     setRevealed(false);
@@ -61,11 +65,12 @@ export const ViewCredential: React.FC<ViewCredentialProps> = ({ record, onClose,
     return () => window.clearInterval(interval);
   }, [preferences.revealSeconds, revealed]);
 
-  if (!record) return null;
+  if (!liveRecord) return null;
 
-  const category = categories.find((c) => c.id === record.data.categoryId);
+  const activeRecord = liveRecord;
+  const category = categories.find((c) => c.id === activeRecord.data.categoryId);
   const formattedDate = (() => {
-    const d = new Date(record.data.lastPasswordChangedAt || record.data.createdAt);
+    const d = new Date(activeRecord.data.lastPasswordChangedAt || activeRecord.data.createdAt);
     return Number.isNaN(d.getTime())
       ? 'Unknown'
       : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
@@ -86,12 +91,24 @@ export const ViewCredential: React.FC<ViewCredentialProps> = ({ record, onClose,
     setRevealed(true);
   };
 
+  const handleToggleFav = async () => {
+    if (favPending) return;
+    setFavPending(true);
+    try {
+      await toggleFavourite(activeRecord);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not update favourite.', 'error');
+    } finally {
+      setFavPending(false);
+    }
+  };
+
   const handleDelete = async () => {
-    await deleteCredential(record);
+    await deleteCredential(activeRecord);
     onClose();
   };
 
-  const initials = record.data.serviceName.trim().slice(0, 2).toUpperCase() || 'LV';
+  const initials = activeRecord.data.serviceName.trim().slice(0, 2).toUpperCase() || 'LV';
 
   return (
     <SheetModal open={Boolean(record)} onClose={onClose} title="Credential Details">
@@ -107,59 +124,65 @@ export const ViewCredential: React.FC<ViewCredentialProps> = ({ record, onClose,
         <div className="lox-card-accent p-4 flex items-center gap-3.5">
           <div
             className={`w-14 h-14 shrink-0 rounded-2xl border bg-gradient-to-br flex items-center justify-center font-extrabold text-lg ${serviceMonogramColor(
-              record.data.serviceName
+              activeRecord.data.serviceName
             )}`}
           >
             {initials}
           </div>
           <div className="min-w-0 flex-1">
-            <h3 className="text-lg font-bold truncate">{record.data.serviceName}</h3>
+            <h3 className="text-lg font-bold truncate">{activeRecord.data.serviceName}</h3>
             {category && (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-cyan-500/12 border border-cyan-500/25 px-2.5 py-0.5 text-[11px] font-medium text-cyan-300 mt-1">
                 <CategoryIcon icon={category.data.icon} className="w-3 h-3" />
                 {category.data.name}
               </span>
             )}
-            {record.data.websiteUrl && (
+            {activeRecord.data.websiteUrl && (
               <a
                 href={
-                  /^https?:\/\//i.test(record.data.websiteUrl)
-                    ? record.data.websiteUrl
-                    : `https://${record.data.websiteUrl}`
+                  /^https?:\/\//i.test(activeRecord.data.websiteUrl)
+                    ? activeRecord.data.websiteUrl
+                    : `https://${activeRecord.data.websiteUrl}`
                 }
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex items-center gap-1 text-xs text-cyan-400 hover:underline mt-1 truncate"
               >
-                <span className="truncate">{record.data.websiteUrl}</span>
+                <span className="truncate">{activeRecord.data.websiteUrl}</span>
                 <ExternalLink className="w-3 h-3 shrink-0" />
               </a>
             )}
           </div>
           <button
             type="button"
-            onClick={() => void toggleFavourite(record)}
-            aria-label="Toggle favourite"
-            className="p-2 rounded-xl border border-[var(--border-subtle)] cursor-pointer"
+            disabled={favPending}
+            onClick={() => void handleToggleFav()}
+            aria-label={activeRecord.data.isFavourite ? 'Remove from favourites' : 'Add to favourites'}
+            aria-pressed={activeRecord.data.isFavourite}
+            className={`p-2 rounded-xl border cursor-pointer transition-colors ${
+              activeRecord.data.isFavourite
+                ? 'border-amber-400/50 bg-amber-500/15 text-amber-400'
+                : 'border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-amber-300'
+            }`}
           >
             <Star
-              className={`w-5 h-5 ${
-                record.data.isFavourite ? 'fill-cyan-400 text-cyan-400' : 'text-[var(--text-muted)]'
+              className={`w-5 h-5 transition-colors ${
+                activeRecord.data.isFavourite ? 'fill-amber-400 text-amber-400' : ''
               }`}
             />
           </button>
         </div>
 
         {/* Separate Username field */}
-        {record.data.username && (
+        {activeRecord.data.username && (
           <div className="lox-card px-4 py-3 flex items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="text-[11px] text-[var(--text-muted)]">Username</div>
-              <div className="text-sm font-semibold truncate mt-0.5">{record.data.username}</div>
+              <div className="text-sm font-semibold truncate mt-0.5">{activeRecord.data.username}</div>
             </div>
             <button
               type="button"
-              onClick={() => void copySensitive(record.data.username!, 'Username', 0)}
+              onClick={() => void copySensitive(activeRecord.data.username!, 'Username', 0)}
               aria-label="Copy username"
               className="p-2 rounded-xl text-cyan-400 hover:bg-cyan-500/10 cursor-pointer"
             >
@@ -169,15 +192,15 @@ export const ViewCredential: React.FC<ViewCredentialProps> = ({ record, onClose,
         )}
 
         {/* Separate User ID field */}
-        {record.data.userId && (
+        {activeRecord.data.userId && (
           <div className="lox-card px-4 py-3 flex items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="text-[11px] text-[var(--text-muted)]">User ID</div>
-              <div className="text-sm font-semibold truncate mt-0.5">{record.data.userId}</div>
+              <div className="text-sm font-semibold truncate mt-0.5">{activeRecord.data.userId}</div>
             </div>
             <button
               type="button"
-              onClick={() => void copySensitive(record.data.userId!, 'User ID', 0)}
+              onClick={() => void copySensitive(activeRecord.data.userId!, 'User ID', 0)}
               aria-label="Copy user ID"
               className="p-2 rounded-xl text-cyan-400 hover:bg-cyan-500/10 cursor-pointer"
             >
@@ -196,7 +219,7 @@ export const ViewCredential: React.FC<ViewCredentialProps> = ({ record, onClose,
               )}
             </div>
             <div className="font-mono text-base font-semibold tracking-wide break-all mt-1">
-              {revealed ? record.data.password : maskPassword(record.data.password, true)}
+              {revealed ? activeRecord.data.password : maskPassword(activeRecord.data.password, true)}
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -210,7 +233,7 @@ export const ViewCredential: React.FC<ViewCredentialProps> = ({ record, onClose,
             </button>
             <button
               type="button"
-              onClick={() => void copySensitive(record.data.password, 'Password')}
+              onClick={() => void copySensitive(activeRecord.data.password, 'Password')}
               className="lox-btn-primary !py-2 !px-3.5 text-xs"
             >
               Copy
@@ -225,11 +248,11 @@ export const ViewCredential: React.FC<ViewCredentialProps> = ({ record, onClose,
         </div>
 
         {/* Notes */}
-        {record.data.notes && (
+        {activeRecord.data.notes && (
           <div className="lox-card p-3.5">
             <div className="text-[11px] text-[var(--text-muted)] mb-1">Notes</div>
             <p className="text-xs leading-relaxed text-[var(--text-secondary)] whitespace-pre-wrap">
-              {record.data.notes}
+              {activeRecord.data.notes}
             </p>
           </div>
         )}
@@ -241,7 +264,7 @@ export const ViewCredential: React.FC<ViewCredentialProps> = ({ record, onClose,
               type="button"
               onClick={() => {
                 onClose();
-                onEdit(record);
+                onEdit(activeRecord);
               }}
               className="lox-btn-ghost border-cyan-500/40 text-cyan-300"
             >
@@ -260,7 +283,7 @@ export const ViewCredential: React.FC<ViewCredentialProps> = ({ record, onClose,
         ) : (
           <div className="rounded-2xl border border-rose-500/45 bg-rose-500/10 p-3.5 space-y-2.5">
             <p className="text-xs text-rose-200 font-medium">
-              Permanently delete <strong>{record.data.serviceName}</strong> from your vault?
+              Permanently delete <strong>{activeRecord.data.serviceName}</strong> from your vault?
             </p>
             <div className="grid grid-cols-2 gap-2.5">
               <button

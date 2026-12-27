@@ -24,6 +24,7 @@ export const Vault: React.FC = () => {
     credentials,
     categories,
     copySensitive,
+    toggleFavourite,
     markCredentialAccessed,
     navigate,
   } = useLoxvlt();
@@ -236,9 +237,6 @@ export const Vault: React.FC = () => {
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
                         <span className="text-sm font-bold truncate">{rec.data.serviceName}</span>
-                        {rec.data.isFavourite && (
-                          <Star className="w-3.5 h-3.5 fill-cyan-400 text-cyan-400 shrink-0" />
-                        )}
                       </div>
                       <div className="text-xs text-[var(--text-muted)] truncate">
                         {cat?.data.name ?? 'Other'}
@@ -250,12 +248,19 @@ export const Vault: React.FC = () => {
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      void copySensitive(rec.data.password, 'Password');
+                      void toggleFavourite(rec);
                     }}
-                    aria-label="Copy password"
-                    className="p-2 rounded-xl text-[var(--text-muted)] hover:text-cyan-400 hover:bg-cyan-500/10 cursor-pointer shrink-0"
+                    aria-label={rec.data.isFavourite ? 'Remove from favourites' : 'Mark as favourite'}
+                    aria-pressed={rec.data.isFavourite}
+                    className={`p-2 rounded-xl cursor-pointer shrink-0 transition-colors ${
+                      rec.data.isFavourite
+                        ? 'text-amber-400 bg-amber-500/12 hover:bg-amber-500/20'
+                        : 'text-[var(--text-muted)] hover:text-amber-300 hover:bg-amber-500/10'
+                    }`}
                   >
-                    <Copy className="w-4 h-4" />
+                    <Star
+                      className={`w-4 h-4 ${rec.data.isFavourite ? 'fill-amber-400 text-amber-400' : ''}`}
+                    />
                   </button>
                 </div>
 
