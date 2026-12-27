@@ -123,10 +123,13 @@ export async function initializeVaultKeyBundle(
   const dek = generateVaultDek();
 
   try {
-    const [{ kekBytes, usedParams }, wrappedDekByRecovery] = await Promise.all([
-      deriveMasterKekForNewVault(masterPassword, kdfSalt, params, onProgress),
-      wrapDekWithRecoveryPhrase(dek, vaultId, recoveryPhrase),
-    ]);
+    const { kekBytes, usedParams } = await deriveMasterKekForNewVault(
+      masterPassword,
+      kdfSalt,
+      params,
+      onProgress
+    );
+    onProgress?.('Wrapping vault key…');
     let wrappedDekByMaster: MasterKeyEnvelope;
     try {
       const kek = await importAesGcmKey(kekBytes, false);
@@ -136,6 +139,7 @@ export async function initializeVaultKeyBundle(
     } finally {
       zeroBytes(kekBytes);
     }
+    const wrappedDekByRecovery = await wrapDekWithRecoveryPhrase(dek, vaultId, recoveryPhrase);
 
     return {
       bundle: {

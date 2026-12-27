@@ -40,6 +40,7 @@ export const Onboarding: React.FC = () => {
   const [masterConfirm, setMasterConfirm] = useState('');
   const [showPwd, setShowPwd] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [progressLabel, setProgressLabel] = useState('Initializing Vault…');
   const [error, setError] = useState<string | null>(null);
 
@@ -87,7 +88,12 @@ export const Onboarding: React.FC = () => {
       return;
     }
     setBusy(true);
-    setProgressLabel('Deriving key…');
+    setElapsedSec(0);
+    setProgressLabel('Securing master password…');
+    const started = Date.now();
+    const tick = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - started) / 1000));
+    }, 500);
     try {
       await completeMasterPasswordStep(masterPwd, (label) => setProgressLabel(label));
       setMasterPwd('');
@@ -95,6 +101,7 @@ export const Onboarding: React.FC = () => {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not initialize vault. Please retry.');
     } finally {
+      window.clearInterval(tick);
       setBusy(false);
     }
   };
@@ -393,7 +400,7 @@ export const Onboarding: React.FC = () => {
             </div>
 
             <button type="submit" disabled={busy} className="lox-btn-primary w-full py-3">
-              {busy ? progressLabel : 'Create Vault & Enter App'}
+              {busy ? `${progressLabel}${elapsedSec > 0 ? ` (${elapsedSec}s)` : ''}` : 'Create Vault & Enter App'}
             </button>
           </form>
 

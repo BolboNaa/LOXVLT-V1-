@@ -82,6 +82,7 @@ function isMobileOrConstrainedDevice(): boolean {
   const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
   if (typeof mem === 'number' && mem <= 4) return true;
   if (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)) return true;
+  if (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches) return true;
   return false;
 }
 
@@ -220,7 +221,7 @@ async function runArgon2PureJsAsync(
         dkLen: params.hashBytes,
         version: params.version,
         maxmem: 2 ** 32 - 1,
-        asyncTick: 10,
+        asyncTick: 5,
       }),
       JS_ASYNC_TIMEOUT_MS,
       'KDF_TIMEOUT',
@@ -254,15 +255,15 @@ export async function deriveMasterKek(
 
   const salt = base64UrlToBytes(saltBase64Url);
   try {
-    if (typeof Worker !== 'undefined') {
+    if (!isMobileOrConstrainedDevice() && typeof Worker !== 'undefined') {
       try {
-        onProgress?.('1/3 Deriving key (worker)…');
+        onProgress?.('Deriving key (worker)…');
         return await runArgon2InWorker(masterPassword, salt, params);
       } catch {
         // Fall through cleanly to cooperative pure-JS Argon2id
       }
     }
-    onProgress?.('1/3 Deriving key (JS)…');
+    onProgress?.('Securing password key…');
     return await runArgon2PureJsAsync(masterPassword, salt, params);
   } finally {
     zeroBytes(salt);
@@ -271,8 +272,8 @@ export async function deriveMasterKek(
 
 /**
  * Derive a KEK for a NEW vault or master password rotation.
- * Uses OWASP-minimum 19 MiB on mobile/constrained devices for snappy UX.
- * Falls back cleanly to pure-JS cooperative argon2idAsync if WASM/Worker is blocked.
+ * Mobile/touch devices go straight to audited pure-JS argon2idAsync (19 MiB OWASP minimum,
+ * zero Web Worker / WebAssembly issues). Desktop tries fast Worker first.
  */
 export async function deriveMasterKekForNewVault(
   masterPassword: string,
@@ -282,11 +283,23 @@ export async function deriveMasterKekForNewVault(
 ): Promise<{ kekBytes: Uint8Array; usedParams: Argon2Params }> {
   const salt = base64UrlToBytes(saltBase64Url);
   try {
+    const mobile = isMobileOrConstrainedDevice();
     const startParams = preferredParams
       ? preferredParams
-      : isMobileOrConstrainedDevice()
+      : mobile
         ? { ...CONSTRAINED_ARGON2_PARAMS }
         : { ...DEFAULT_ARGON2_PARAMS };
+
+    // On mobile phones, skip Web Worker / WASM completely and run pure-JS argon2idAsync directly
+    if (mobile) {
+      const mobileParams =
+        startParams.memoryKiB > CONSTRAINED_ARGON2_PARAMS.memoryKiB
+          ? { ...CONSTRAINED_ARGON2_PARAMS }
+          : startParams;
+      onProgress?.('Securing master password…');
+      const kekBytes = await runArgon2PureJsAsync(masterPassword, salt, mobileParams);
+      return { kekBytes, usedParams: mobileParams };
+    }
 
     const workerCandidates: Argon2Params[] =
       startParams.memoryKiB > CONSTRAINED_ARGON2_PARAMS.memoryKiB
@@ -296,7 +309,7 @@ export async function deriveMasterKekForNewVault(
     if (typeof Worker !== 'undefined') {
       for (const candidate of workerCandidates) {
         try {
-          onProgress?.(`Deriving key (${Math.round(candidate.memoryKiB / 1024)}MB)…`);
+          onProgress?.(`Securing master password (${Math.round(candidate.memoryKiB / 1024)}MB)…`);
           const kekBytes = await runArgon2InWorker(masterPassword, salt, candidate);
           return { kekBytes, usedParams: candidate };
         } catch {
@@ -311,7 +324,7 @@ export async function deriveMasterKekForNewVault(
         ? { ...CONSTRAINED_ARGON2_PARAMS }
         : startParams;
 
-    onProgress?.(`Deriving key (JS ${Math.round(fallbackParams.memoryKiB / 1024)}MB)…`);
+    onProgress?.('Securing master password (JS)…');
     const kekBytes = await runArgon2PureJsAsync(masterPassword, salt, fallbackParams);
     return { kekBytes, usedParams: fallbackParams };
   } finally {
