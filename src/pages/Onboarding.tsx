@@ -30,6 +30,7 @@ export const Onboarding: React.FC = () => {
     skipBiometricSetup,
     biometricStatus,
     handleSignOut,
+    pendingSharedCount,
     lastError,
   } = useLoxvlt();
 
@@ -191,6 +192,13 @@ export const Onboarding: React.FC = () => {
           </div>
 
           <form onSubmit={stage === 'login' ? onLogin : onSignUp} className="lox-card p-5 space-y-4">
+            {pendingSharedCount > 0 && (
+              <div className="rounded-xl border border-emerald-400/40 bg-emerald-500/12 px-3 py-2 text-xs text-emerald-200 leading-relaxed">
+                <strong>{pendingSharedCount}</strong> decrypted shared credential
+                {pendingSharedCount > 1 ? 's are' : ' is'} waiting to be encrypted &amp; saved into
+                your vault under <strong>Shared Credentials</strong>.
+              </div>
+            )}
             {displayError && (
               <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-300">
                 {displayError}
@@ -313,7 +321,7 @@ export const Onboarding: React.FC = () => {
 
           <div className="lox-card p-4 text-xs text-[var(--text-secondary)] leading-relaxed">
             Your Master Password derives a local 256-bit wrapping key via <strong>Argon2id</strong>.
-            It is <strong>never</strong> transmitted, logged, or stored in Supabase.
+            It is <strong>never</strong> transmitted, logged, or stored on the backend.
             <div className="mt-2 text-[11px] text-cyan-300">
               You can set up your offline Recovery Key (LV1 code or 24-word phrase) anytime later
               under <strong>Security → Recovery Key</strong>.

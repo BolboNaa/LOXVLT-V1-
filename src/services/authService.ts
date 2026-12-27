@@ -93,7 +93,7 @@ export async function getCurrentSession(): Promise<Session | null> {
  */
 export async function reauthenticateWithPassword(email: string, password: string): Promise<void> {
   if (!password) {
-    throw new Error('Enter your Supabase account login password.');
+    throw new Error('Enter your account password.');
   }
   const sb = getSupabase();
   const reauthPromise = sb.auth.signInWithPassword({
@@ -109,9 +109,7 @@ export async function reauthenticateWithPassword(email: string, password: string
   const { error } = await Promise.race([reauthPromise, timeoutPromise]);
   if (error) {
     if (/invalid login credentials/i.test(error.message)) {
-      throw new Error(
-        'Incorrect Supabase account password. Enter your email login password (NOT your vault Master Password).'
-      );
+      throw new Error('Incorrect account password.');
     }
     throw new Error(`Password verification failed: ${error.message}`);
   }

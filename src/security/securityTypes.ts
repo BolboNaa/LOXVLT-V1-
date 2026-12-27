@@ -86,6 +86,8 @@ export interface CredentialPayload {
   createdAt: string; // ISO-8601
   updatedAt: string; // ISO-8601
   lastAccessedAt?: string; // ISO-8601
+  sharedFrom?: string; // sender label/email when imported via encrypted share link
+  sharedReceivedAt?: string; // ISO-8601
 }
 
 export interface CredentialRecord {
@@ -117,11 +119,20 @@ export interface CategoryRecord {
   data: CategoryPayload;
 }
 
+export interface SharedHistoryEntry {
+  id: string;
+  credentialNames: string[];
+  recipientEmail?: string;
+  itemCount: number;
+  sharedAt: string; // ISO-8601
+}
+
 export interface VaultMetaPayload {
   schemaVersion: 1;
   initialFavoritePhrase?: string;
   defaultRevealSeconds?: number;
   defaultClipboardSeconds?: number;
+  sharedHistory?: SharedHistoryEntry[];
   updatedAt: string;
 }
 

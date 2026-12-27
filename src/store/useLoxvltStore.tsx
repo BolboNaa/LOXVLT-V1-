@@ -28,6 +28,8 @@ import {
   type CredentialRecord,
   type DerivedSubKeys,
   type EncryptedDbRecord,
+  type SharedCredentialItem,
+  type SharedHistoryEntry,
   type VaultKeyBundle,
   type VaultMetaPayload,
 } from '../security';
@@ -149,6 +151,15 @@ interface LoxvltContextValue {
   saveCategory: (existing: CategoryRecord | null, name: string, icon: string) => Promise<void>;
   deleteCustomCategory: (category: CategoryRecord) => Promise<void>;
   saveFavoritePhrase: (phrase: string) => Promise<void>;
+  recordSharedHistoryEntry: (
+    entry: Omit<SharedHistoryEntry, 'id' | 'sharedAt'>
+  ) => Promise<void>;
+  pendingSharedCount: number;
+  stagePendingSharedImport: (
+    items: SharedCredentialItem[],
+    senderLabel: string,
+    targetStage: 'signup' | 'login'
+  ) => void;
   // Security ops
   changeMasterPassword: (currentPassword: string, newPassword: string) => Promise<void>;
   rotateRecoveryKey: (
@@ -161,7 +172,10 @@ interface LoxvltContextValue {
   refreshDevices: () => Promise<void>;
   revokeDevice: (deviceId: string) => Promise<void>;
   exportDekForPairing: () => Uint8Array | null;
-  deleteAccountPermanently: (accountPassword: string) => Promise<void>;
+  deleteAccountPermanently: (
+    masterPassword: string,
+    onProgress?: (label: string) => void
+  ) => Promise<void>;
 }
 
 const LoxvltContext = createContext<LoxvltContextValue | null>(null);
@@ -204,6 +218,11 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const subKeysRef = useRef<DerivedSubKeys | null>(null);
   const pendingMasterPasswordRef = useRef<string>('');
   const [pendingRecoveryPhrase, setPendingRecoveryPhrase] = useState('');
+  const pendingSharedImportRef = useRef<{
+    items: SharedCredentialItem[];
+    senderLabel: string;
+  } | null>(null);
+  const [pendingSharedCount, setPendingSharedCount] = useState(0);
   const inactivityTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback((text: string, tone: ToastMessage['tone'] = 'info') => {
@@ -478,6 +497,101 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setRoute('home');
   }, [wipeEphemeralMemory]);
 
+  const stagePendingSharedImport = useCallback(
+    (items: SharedCredentialItem[], senderLabel: string, targetStage: 'signup' | 'login') => {
+      pendingSharedImportRef.current = { items, senderLabel };
+      setPendingSharedCount(items.length);
+      if (targetStage === 'login' && user) {
+        setStage(vaultBundle ? 'locked' : 'onboarding-master');
+      } else {
+        setStage(targetStage);
+      }
+      showToast(
+        `${items.length} shared credential${items.length > 1 ? 's' : ''} ready to save after you ${
+          targetStage === 'signup' ? 'create your account' : 'unlock your vault'
+        }.`,
+        'info'
+      );
+    },
+    [showToast, user, vaultBundle]
+  );
+
+  const flushPendingSharedImport = useCallback(
+    async (
+      authUser: User,
+      bundle: VaultKeyBundle,
+      subKeys: DerivedSubKeys,
+      availableCats: CategoryRecord[],
+      existingCreds: CredentialRecord[]
+    ) => {
+      const pending = pendingSharedImportRef.current;
+      if (!pending || pending.items.length === 0) return;
+      pendingSharedImportRef.current = null;
+      setPendingSharedCount(0);
+
+      const fallbackCat =
+        availableCats.find((c) => c.data.name === 'Other') ?? availableCats[0];
+      if (!fallbackCat) return;
+
+      const takenNames = new Set(
+        existingCreds.map((c) => c.data.serviceName.trim().toLowerCase().replace(/\s+/g, ' '))
+      );
+      const imported: CredentialRecord[] = [];
+      const now = new Date().toISOString();
+
+      for (const item of pending.items) {
+        let baseName = item.serviceName.trim() || 'Shared Account';
+        let finalName = baseName;
+        let suffix = 2;
+        while (takenNames.has(finalName.toLowerCase().replace(/\s+/g, ' '))) {
+          finalName = `${baseName} (Shared ${suffix++})`;
+        }
+        takenNames.add(finalName.toLowerCase().replace(/\s+/g, ' '));
+
+        const record: CredentialRecord = {
+          id: generateUuid(),
+          vaultId: bundle.vaultId,
+          revision: 1,
+          isDeleted: false,
+          clientUpdatedAt: now,
+          data: {
+            schemaVersion: 1,
+            serviceName: finalName,
+            websiteUrl: item.websiteUrl?.trim() || undefined,
+            username: item.username?.trim() || undefined,
+            userId: item.userId?.trim() || undefined,
+            password: item.password,
+            categoryId: fallbackCat.id,
+            lastPasswordChangedAt: now,
+            notes: item.notes?.trim() || undefined,
+            isFavourite: false,
+            createdAt: now,
+            updatedAt: now,
+            lastAccessedAt: now,
+            sharedFrom: pending.senderLabel || 'Trusted Contact',
+            sharedReceivedAt: now,
+          },
+        };
+        const enc = await encryptCredentialRecord(record, subKeys);
+        await saveAndQueueRecord(authUser.id, 'encrypted_credentials', enc).catch(() => undefined);
+        imported.push(record);
+      }
+
+      if (imported.length > 0) {
+        setCredentials((prev) =>
+          [...imported, ...prev].sort(
+            (a, b) => Date.parse(b.data.updatedAt) - Date.parse(a.data.updatedAt)
+          )
+        );
+        showToast(
+          `Saved ${imported.length} shared credential${imported.length > 1 ? 's' : ''} under Shared Credentials!`,
+          'success'
+        );
+      }
+    },
+    [showToast]
+  );
+
   const completeMasterPasswordStep = useCallback(
     async (masterPassword: string, onProgress?: (label: string) => void): Promise<void> => {
       if (!user) throw new Error('Account session missing. Please sign in again.');
@@ -508,6 +622,12 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setCategories(defaultCats);
       updatePreferences({ lastUnlockAt: new Date().toISOString() });
 
+      // Import any decrypted shared credentials received before signup right into the new vault
+      if (pendingSharedImportRef.current) {
+        onProgress?.('Saving shared credentials…');
+        await flushPendingSharedImport(user, bundle, subKeys, defaultCats, []);
+      }
+
       // Persist encrypted default categories & register device in background so entering the app is instant
       void (async () => {
         try {
@@ -535,7 +655,14 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast('Vault ready! Set up a Recovery Key anytime in Security.', 'success');
       }
     },
-    [biometricStatus, preferences.deviceId, showToast, updatePreferences, user]
+    [
+      biometricStatus,
+      flushPendingSharedImport,
+      preferences.deviceId,
+      showToast,
+      updatePreferences,
+      user,
+    ]
   );
 
   const completeRecoverySetup = useCallback(
@@ -669,18 +796,44 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const syncRes = await synchronizeVault(authUser.id, bundle.vaultId);
           await decryptAndLoadVault(bundle, syncRes.credentials, syncRes.categories, subKeys);
           updatePreferences({ lastSyncAt: syncRes.syncedAt });
+          if (pendingSharedImportRef.current) {
+            const decCats = await Promise.all(
+              syncRes.categories.map((c) => decryptCategoryRecord(c, subKeys).catch(() => null))
+            );
+            const decCreds = await Promise.all(
+              syncRes.credentials.map((c) => decryptCredentialRecord(c, subKeys).catch(() => null))
+            );
+            const liveCats = decCats.filter((c): c is CategoryRecord => c !== null && !c.isDeleted);
+            const liveCreds = decCreds.filter((c): c is CredentialRecord => c !== null && !c.isDeleted);
+            await flushPendingSharedImport(
+              authUser,
+              bundle,
+              subKeys,
+              liveCats.length > 0 ? liveCats : createDefaultCategories(bundle.vaultId),
+              liveCreds
+            );
+          }
           const reg = await registerCurrentDevice(authUser.id, bundle.vaultId, preferences.deviceId);
           if (reg) updatePreferences({ deviceId: reg.id });
           const devs = await listTrustedDevices(bundle.vaultId);
           setTrustedDevices(devs);
         } catch {
-          // Offline mode remains usable with cached encrypted records
+          // If offline and user has pending shared credentials, still import them into the vault
+          if (pendingSharedImportRef.current) {
+            await flushPendingSharedImport(
+              authUser,
+              bundle,
+              subKeys,
+              createDefaultCategories(bundle.vaultId),
+              []
+            );
+          }
         } finally {
           setSyncing(false);
         }
       })();
     },
-    [decryptAndLoadVault, preferences.deviceId, updatePreferences]
+    [decryptAndLoadVault, flushPendingSharedImport, preferences.deviceId, updatePreferences]
   );
 
   const unlockWithMasterPassword = useCallback(
@@ -971,6 +1124,35 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [showToast, user, vaultBundle, vaultMeta]
   );
 
+  const recordSharedHistoryEntry = useCallback(
+    async (entry: Omit<SharedHistoryEntry, 'id' | 'sharedAt'>) => {
+      if (!user || !vaultBundle || !subKeysRef.current) return;
+      const newItem: SharedHistoryEntry = {
+        id: generateUuid(),
+        credentialNames: entry.credentialNames,
+        recipientEmail: entry.recipientEmail?.trim() || undefined,
+        itemCount: entry.itemCount,
+        sharedAt: new Date().toISOString(),
+      };
+      const existingHistory = vaultMeta.sharedHistory ?? [];
+      const nextMeta: VaultMetaPayload = {
+        ...vaultMeta,
+        schemaVersion: 1,
+        sharedHistory: [newItem, ...existingHistory].slice(0, 50),
+        updatedAt: newItem.sharedAt,
+      };
+      setVaultMeta(nextMeta);
+      try {
+        const env = await encryptVaultMeta(vaultBundle.vaultId, nextMeta, subKeysRef.current);
+        const updatedBundle = await updateRemoteVaultMeta(user.id, vaultBundle, env);
+        setVaultBundle(updatedBundle);
+      } catch {
+        // Keep history visible locally even if offline; next vault meta update syncs it
+      }
+    },
+    [user, vaultBundle, vaultMeta]
+  );
+
   const changeMasterPassword = useCallback(
     async (currentPassword: string, newPassword: string) => {
       if (!user || !vaultBundle || !dekRef.current) throw new Error('Vault is locked.');
@@ -1101,12 +1283,38 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const deleteAccountPermanently = useCallback(
-    async (accountPassword: string) => {
-      if (!user?.email) throw new Error('Account email missing.');
-      await reauthenticateWithPassword(user.email, accountPassword);
-      if (vaultBundle) {
-        await adapter.deleteDeviceKey(`${KEYSTORE_ALIAS_PREFIX}${vaultBundle.vaultId}`).catch(() => undefined);
+    async (masterPassword: string, onProgress?: (label: string) => void) => {
+      if (!user?.email) throw new Error('Account session missing.');
+      if (!masterPassword) {
+        throw new Error('Enter your Master Password to confirm permanent deletion.');
       }
+      if (vaultBundle) {
+        onProgress?.('Verifying Master Password…');
+        let verifiedDek: Uint8Array;
+        try {
+          verifiedDek = await unwrapDekWithMasterPassword(
+            vaultBundle.wrappedDekByMaster,
+            vaultBundle.vaultId,
+            masterPassword,
+            vaultBundle.kdfSalt,
+            vaultBundle.kdfParameters,
+            onProgress
+          );
+        } catch {
+          throw new Error(
+            'Incorrect Master Password. Enter your vault Master Password to confirm deletion.'
+          );
+        }
+        zeroBytes(verifiedDek);
+        await adapter
+          .deleteDeviceKey(`${KEYSTORE_ALIAS_PREFIX}${vaultBundle.vaultId}`)
+          .catch(() => undefined);
+      } else {
+        onProgress?.('Verifying credentials…');
+        await reauthenticateWithPassword(user.email, masterPassword);
+      }
+
+      onProgress?.('Deleting encrypted vault…');
       const { deletedViaEdge } = await requestRemoteAccountDeletion();
       await wipeAllLocalEncryptedCache().catch(() => undefined);
       await adapter.clearClipboard().catch(() => undefined);
@@ -1120,7 +1328,7 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       showToast(
         deletedViaEdge
           ? 'Account and encrypted cloud vault permanently deleted.'
-          : 'Vault & encrypted records wiped. Auth login removal requires deploying the delete-account Edge Function.',
+          : 'Vault & encrypted records wiped. Backend login removal requires deploying the delete-account Edge Function.',
         deletedViaEdge ? 'success' : 'info'
       );
     },
@@ -1173,6 +1381,9 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     saveCategory,
     deleteCustomCategory,
     saveFavoritePhrase,
+    recordSharedHistoryEntry,
+    pendingSharedCount,
+    stagePendingSharedImport,
     changeMasterPassword,
     rotateRecoveryKey,
     toggleBiometrics,

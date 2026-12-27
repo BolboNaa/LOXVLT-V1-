@@ -42,6 +42,8 @@ export const Settings: React.FC = () => {
   const [showDelPwd, setShowDelPwd] = useState(false);
   const [confirmWord, setConfirmWord] = useState('');
   const [delBusy, setDelBusy] = useState(false);
+  const [delStatus, setDelStatus] = useState('Verifying Master Password…');
+  const [delElapsed, setDelElapsed] = useState(0);
   const [delErr, setDelErr] = useState<string | null>(null);
   const [clipOpen, setClipOpen] = useState(false);
   const [revealOpen, setRevealOpen] = useState(false);
@@ -63,23 +65,30 @@ export const Settings: React.FC = () => {
   const handleDeleteAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     setDelErr(null);
-    if (confirmWord !== 'DELETE') {
+    if (confirmWord.trim().toUpperCase() !== 'DELETE') {
       setDelErr('Type DELETE to confirm permanent account deletion.');
       return;
     }
     setDelBusy(true);
+    setDelElapsed(0);
+    setDelStatus('Verifying Master Password…');
+    const started = Date.now();
+    const tick = window.setInterval(() => {
+      setDelElapsed(Math.floor((Date.now() - started) / 1000));
+    }, 500);
     try {
-      await deleteAccountPermanently(accountPwd);
+      await deleteAccountPermanently(accountPwd, (label) => setDelStatus(label));
       setDeleteOpen(false);
     } catch (err) {
       setDelErr(err instanceof Error ? err.message : 'Account deletion failed.');
     } finally {
+      window.clearInterval(tick);
       setDelBusy(false);
     }
   };
 
   return (
-    <div className="px-4 pt-5 pb-28 space-y-4 safe-top">
+    <div className="px-4 pt-5 pb-28 lg:px-8 lg:py-8 lg:pb-12 space-y-4 safe-top">
       <header className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight">Settings</h1>
@@ -359,12 +368,12 @@ export const Settings: React.FC = () => {
         open={deleteOpen}
         onClose={() => setDeleteOpen(false)}
         title="Delete Account Permanently"
-        subtitle="Re-authentication required — this action cannot be undone"
+        subtitle="Master Password verification required — this action cannot be undone"
       >
         <form onSubmit={handleDeleteAccount} className="space-y-3.5">
           <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200 leading-relaxed">
             This permanently deletes your encrypted credentials, categories, trusted devices, key
-            envelopes, profile, local cache, and Supabase authentication account.
+            envelopes, profile, local cache, and Backend authentication account.
           </div>
           {delErr && (
             <div className="rounded-xl border border-rose-500/50 bg-rose-500/15 px-3 py-2 text-xs text-rose-200 leading-relaxed">
@@ -373,13 +382,13 @@ export const Settings: React.FC = () => {
           )}
           <div>
             <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-              Supabase Account Login Password <span className="text-amber-300">(NOT Master Password)</span>
+              Master Password
             </label>
             <div className="relative">
               <input
                 type={showDelPwd ? 'text' : 'password'}
                 className="lox-input pr-11"
-                placeholder={`Password for ${user?.email ?? 'your email'}`}
+                placeholder="Enter your vault Master Password"
                 value={accountPwd}
                 onChange={(e) => setAccountPwd(e.target.value)}
                 autoComplete="current-password"
@@ -411,7 +420,9 @@ export const Settings: React.FC = () => {
             />
           </div>
           <button type="submit" disabled={delBusy} className="lox-btn-danger w-full">
-            {delBusy ? 'Deleting Everything…' : 'Permanently Delete My Account'}
+            {delBusy
+              ? `${delStatus}${delElapsed > 0 ? ` (${delElapsed}s)` : ''}`
+              : 'Permanently Delete My Account'}
           </button>
         </form>
       </SheetModal>

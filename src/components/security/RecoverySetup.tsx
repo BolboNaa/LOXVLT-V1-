@@ -328,7 +328,7 @@ export const RecoverySetup: React.FC<RecoverySetupProps> = ({
             />
             <span>
               I have saved this Recovery Key offline in a safe place. It is never uploaded to
-              Supabase.
+              the backend.
             </span>
           </label>
 

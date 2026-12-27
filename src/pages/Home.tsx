@@ -1,13 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  Clock,
   FolderKanban,
   KeyRound,
   Plus,
   Search,
+  Share2,
   ShieldCheck,
   Sparkles,
   User,
+  Users,
   X,
 } from 'lucide-react';
 import { bulletMask, computeSecurityAudit, type CredentialRecord } from '../security';
@@ -17,6 +20,7 @@ import { ScoreRing } from '../components/common/UiPrimitives';
 import { serviceMonogramColor } from '../components/common/CategoryIcon';
 import { AddCredential } from '../components/vault/AddCredential';
 import { ViewCredential } from '../components/vault/ViewCredential';
+import { ShareCredentialsModal } from '../components/settings/ShareCredentialsModal';
 
 function formatRelative(iso?: string): string {
   if (!iso) return 'Recently';
@@ -33,6 +37,7 @@ export const Home: React.FC = () => {
   const {
     credentials,
     categories,
+    vaultMeta,
     preferences,
     recoveryVerified,
     trustedDevices,
@@ -43,6 +48,8 @@ export const Home: React.FC = () => {
   const [addingOpen, setAddingOpen] = useState(false);
   const [editing, setEditing] = useState<CredentialRecord | null>(null);
   const [viewing, setViewing] = useState<CredentialRecord | null>(null);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [shareInitialTab, setShareInitialTab] = useState<'share' | 'history'>('share');
 
   const audit = useMemo(
     () =>
@@ -69,6 +76,13 @@ export const Home: React.FC = () => {
     [credentials]
   );
 
+  const sharedCredentials = useMemo(
+    () => credentials.filter((c) => Boolean(c.data.sharedFrom)),
+    [credentials]
+  );
+
+  const sharedHistory = vaultMeta.sharedHistory ?? [];
+
   const trimmedQuery = query.trim().toLowerCase();
 
   const searchResults = useMemo(() => {
@@ -81,6 +95,7 @@ export const Home: React.FC = () => {
         (c.data.userId ?? '').toLowerCase().includes(trimmedQuery) ||
         (c.data.websiteUrl ?? '').toLowerCase().includes(trimmedQuery) ||
         (c.data.notes ?? '').toLowerCase().includes(trimmedQuery) ||
+        (c.data.sharedFrom ?? '').toLowerCase().includes(trimmedQuery) ||
         catName.toLowerCase().includes(trimmedQuery)
       );
     });
@@ -104,11 +119,14 @@ export const Home: React.FC = () => {
   };
 
   return (
-    <div className="px-4 pt-5 pb-28 space-y-5 safe-top">
+    <div className="px-4 pt-5 pb-28 lg:px-8 lg:py-8 lg:pb-12 space-y-5 safe-top">
       {/* Header with prominent Full LOXVLT Logo + compact Welcome Back */}
       <header className="space-y-2.5">
         <div className="flex items-center justify-between gap-3">
-          <BrandLogo variant="long" className="h-14 sm:h-16 max-w-[78%] object-contain object-left" />
+          <BrandLogo
+            variant="long"
+            className="h-14 sm:h-16 lg:h-12 max-w-[78%] object-contain object-left"
+          />
           <button
             type="button"
             onClick={() => navigate('settings')}
@@ -156,9 +174,7 @@ export const Home: React.FC = () => {
       {trimmedQuery ? (
         <section className="space-y-2.5">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold">
-              Search Results ({searchResults.length})
-            </h2>
+            <h2 className="text-base font-bold">Search Results ({searchResults.length})</h2>
             <button
               type="button"
               onClick={() => setQuery('')}
@@ -175,7 +191,7 @@ export const Home: React.FC = () => {
               </p>
             </div>
           ) : (
-            <div className="space-y-2.5">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
               {searchResults.map((rec) => {
                 const catName = categories.find((c) => c.id === rec.data.categoryId)?.data.name;
                 return (
@@ -210,71 +226,75 @@ export const Home: React.FC = () => {
           )}
         </section>
       ) : (
-        <>
-          {/* Stat Cards */}
-          <div className="grid grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => navigate('vault')}
-              className="rounded-2xl p-4 text-left text-white relative overflow-hidden cursor-pointer transition-transform active:scale-[0.98]"
-              style={{
-                background: 'linear-gradient(135deg, #06b6d4 0%, #3b82f6 55%, #6366f1 100%)',
-              }}
-            >
-              <KeyRound className="w-7 h-7 opacity-85 absolute right-3.5 top-4" />
-              <div className="text-4xl font-extrabold tracking-tight">{credentials.length}</div>
-              <div className="text-xs font-medium opacity-90 mt-1">Credentials</div>
-            </button>
+        <div className="space-y-5">
+          {/* Stat Cards + Quick Actions */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => navigate('vault')}
+                className="rounded-2xl p-4 text-left text-white relative overflow-hidden cursor-pointer transition-transform active:scale-[0.98]"
+                style={{
+                  background: 'linear-gradient(135deg, #06b6d4 0%, #3b82f6 55%, #6366f1 100%)',
+                }}
+              >
+                <KeyRound className="w-7 h-7 opacity-85 absolute right-3.5 top-4" />
+                <div className="text-4xl font-extrabold tracking-tight">{credentials.length}</div>
+                <div className="text-xs font-medium opacity-90 mt-1">Credentials</div>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => navigate('vault')}
-              className="rounded-2xl p-4 text-left text-white relative overflow-hidden cursor-pointer transition-transform active:scale-[0.98]"
-              style={{
-                background: 'linear-gradient(135deg, #8b5cf6 0%, #a855f7 52%, #34d399 100%)',
-              }}
-            >
-              <FolderKanban className="w-7 h-7 opacity-85 absolute right-3.5 top-4" />
-              <div className="text-4xl font-extrabold tracking-tight">{categories.length}</div>
-              <div className="text-xs font-medium opacity-90 mt-1">Categories</div>
-            </button>
-          </div>
-
-          {/* Security Status Summary */}
-          <button
-            type="button"
-            onClick={() => navigate('security')}
-            className="lox-card w-full px-4 py-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-[var(--bg-card-hover)] transition-colors"
-          >
-            <span className="text-sm font-semibold">Security Status</span>
-            <div className="flex items-center gap-2.5">
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-400/35 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                {audit.score}% Protected
-              </span>
-              <ScoreRing score={audit.score} size={34} strokeWidth={4} showLabel={false} />
+              <button
+                type="button"
+                onClick={() => navigate('vault')}
+                className="rounded-2xl p-4 text-left text-white relative overflow-hidden cursor-pointer transition-transform active:scale-[0.98]"
+                style={{
+                  background: 'linear-gradient(135deg, #8b5cf6 0%, #a855f7 52%, #34d399 100%)',
+                }}
+              >
+                <FolderKanban className="w-7 h-7 opacity-85 absolute right-3.5 top-4" />
+                <div className="text-4xl font-extrabold tracking-tight">{categories.length}</div>
+                <div className="text-xs font-medium opacity-90 mt-1">Categories</div>
+              </button>
             </div>
-          </button>
 
-          {/* Quick Action: Password Generator */}
-          <button
-            type="button"
-            onClick={() => navigate('generator')}
-            className="lox-card w-full px-4 py-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-[var(--bg-card-hover)] transition-colors"
-          >
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-300">
-                <Sparkles className="w-4 h-4" />
-              </div>
-              <div className="text-left">
-                <div className="text-sm font-semibold">Password Generator</div>
-                <div className="text-[11px] text-[var(--text-muted)]">
-                  CSPRNG · Passphrases · Favorite Phrase
+            <div className="space-y-3">
+              {/* Security Status Summary */}
+              <button
+                type="button"
+                onClick={() => navigate('security')}
+                className="lox-card w-full px-4 py-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-[var(--bg-card-hover)] transition-colors"
+              >
+                <span className="text-sm font-semibold">Security Status</span>
+                <div className="flex items-center gap-2.5">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-400/35 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    {audit.score}% Protected
+                  </span>
+                  <ScoreRing score={audit.score} size={34} strokeWidth={4} showLabel={false} />
                 </div>
-              </div>
+              </button>
+
+              {/* Quick Action: Password Generator */}
+              <button
+                type="button"
+                onClick={() => navigate('generator')}
+                className="lox-card w-full px-4 py-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-[var(--bg-card-hover)] transition-colors"
+              >
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-300">
+                    <Sparkles className="w-4 h-4" />
+                  </div>
+                  <div className="text-left">
+                    <div className="text-sm font-semibold">Password Generator</div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      CSPRNG · Passphrases · Favorite Phrase
+                    </div>
+                  </div>
+                </div>
+                <span className="text-xs font-semibold text-cyan-400">Open →</span>
+              </button>
             </div>
-            <span className="text-xs font-semibold text-cyan-400">Open →</span>
-          </button>
+          </div>
 
           {/* Favourites */}
           <section className="space-y-2.5">
@@ -318,6 +338,107 @@ export const Home: React.FC = () => {
             )}
           </section>
 
+          {/* Shared Credentials (received) & Shared History (sent) */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold flex items-center gap-1.5">
+                  <Users className="w-4 h-4 text-emerald-400" />
+                  Shared Credentials ({sharedCredentials.length})
+                </h2>
+              </div>
+              {sharedCredentials.length === 0 ? (
+                <div className="lox-card p-4 text-xs text-[var(--text-muted)]">
+                  Encrypted credentials shared with you and saved to your vault appear here.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {sharedCredentials.map((rec) => (
+                    <button
+                      key={rec.id}
+                      type="button"
+                      onClick={() => openDetail(rec)}
+                      className="lox-card w-full p-3.5 flex items-center gap-3 text-left cursor-pointer hover:border-emerald-400/40 transition-colors"
+                    >
+                      <div
+                        className={`w-10 h-10 shrink-0 rounded-xl border bg-gradient-to-br flex items-center justify-center font-bold text-xs ${serviceMonogramColor(
+                          rec.data.serviceName
+                        )}`}
+                      >
+                        {rec.data.serviceName.slice(0, 2).toUpperCase()}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-semibold truncate">{rec.data.serviceName}</div>
+                        <div className="text-[11px] text-emerald-300 truncate">
+                          From: {rec.data.sharedFrom}
+                        </div>
+                        <div className="font-mono text-[10px] text-[var(--text-muted)] tracking-widest mt-0.5">
+                          {bulletMask(10)}
+                        </div>
+                      </div>
+                      <span className="text-[10px] text-[var(--text-muted)] shrink-0">
+                        {formatRelative(rec.data.sharedReceivedAt ?? rec.data.createdAt)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold flex items-center gap-1.5">
+                  <Share2 className="w-4 h-4 text-cyan-400" />
+                  Shared History ({sharedHistory.length})
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShareInitialTab('share');
+                    setShareModalOpen(true);
+                  }}
+                  className="text-xs font-semibold text-cyan-400 hover:underline cursor-pointer"
+                >
+                  + Share
+                </button>
+              </div>
+              {sharedHistory.length === 0 ? (
+                <div className="lox-card p-4 text-xs text-[var(--text-muted)]">
+                  Credentials you share via Gmail or encrypted link will be logged here.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {sharedHistory.slice(0, 4).map((entry) => (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      onClick={() => {
+                        setShareInitialTab('history');
+                        setShareModalOpen(true);
+                      }}
+                      className="lox-card w-full p-3.5 flex items-start justify-between gap-2.5 text-left cursor-pointer hover:bg-[var(--bg-card-hover)] transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold truncate">
+                          {entry.credentialNames.join(', ')}
+                        </div>
+                        <div className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
+                          {entry.recipientEmail
+                            ? `To: ${entry.recipientEmail}`
+                            : 'Encrypted share link'}
+                        </div>
+                      </div>
+                      <span className="shrink-0 inline-flex items-center gap-1 text-[10px] text-[var(--text-muted)]">
+                        <Clock className="w-3 h-3" />
+                        {formatRelative(entry.sharedAt)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+
           {/* Recently Accessed */}
           <section className="space-y-2.5">
             <h2 className="text-base font-bold">Recently Accessed</h2>
@@ -339,7 +460,7 @@ export const Home: React.FC = () => {
                 </button>
               </div>
             ) : (
-              <div className="space-y-2.5">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
                 {recentlyAccessed.map((rec) => (
                   <button
                     key={rec.id}
@@ -371,7 +492,7 @@ export const Home: React.FC = () => {
               </div>
             )}
           </section>
-        </>
+        </div>
       )}
 
       {/* Floating Quick Add button */}
@@ -382,7 +503,7 @@ export const Home: React.FC = () => {
           setAddingOpen(true);
         }}
         aria-label="Quick add credential"
-        className="fixed bottom-24 right-5 sm:right-[calc(50%-220px)] z-30 w-14 h-14 rounded-full shadow-2xl flex items-center justify-center text-slate-950 cursor-pointer transition-transform active:scale-95"
+        className="fixed bottom-24 right-5 sm:right-[calc(50%-220px)] lg:bottom-8 lg:right-8 z-30 w-14 h-14 rounded-full shadow-2xl flex items-center justify-center text-slate-950 cursor-pointer transition-transform active:scale-95"
         style={{ background: 'linear-gradient(135deg, #34d399 0%, #22d3ee 100%)' }}
       >
         <Plus className="w-7 h-7 stroke-[2.5]" />
@@ -403,6 +524,11 @@ export const Home: React.FC = () => {
           setEditing(rec);
           setAddingOpen(true);
         }}
+      />
+      <ShareCredentialsModal
+        open={shareModalOpen}
+        initialTab={shareInitialTab}
+        onClose={() => setShareModalOpen(false)}
       />
     </div>
   );

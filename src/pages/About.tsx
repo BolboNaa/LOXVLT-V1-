@@ -12,7 +12,7 @@ export const About: React.FC = () => {
   const appVersion = import.meta.env.VITE_APP_VERSION || '1.0.0';
 
   return (
-    <div className="px-4 pt-5 pb-28 space-y-5 safe-top">
+    <div className="px-4 pt-5 pb-28 lg:px-8 lg:py-8 lg:pb-12 space-y-5 safe-top">
       <header className="flex items-center gap-2.5">
         <button
           type="button"

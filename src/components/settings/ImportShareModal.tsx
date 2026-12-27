@@ -1,5 +1,14 @@
 import React, { useState } from 'react';
-import { Copy, Download, Eye, EyeOff, Lock, ShieldCheck, X } from 'lucide-react';
+import {
+  Copy,
+  Download,
+  Eye,
+  EyeOff,
+  Lock,
+  ShieldCheck,
+  UserPlus,
+  X,
+} from 'lucide-react';
 import {
   clearShareHash,
   decryptSharedCredentials,
@@ -15,7 +24,14 @@ interface ImportShareModalProps {
 }
 
 export const ImportShareModal: React.FC<ImportShareModalProps> = ({ token, onDismiss }) => {
-  const { stage, categories, saveCredential, copySensitive, showToast } = useLoxvlt();
+  const {
+    stage,
+    categories,
+    saveCredential,
+    stagePendingSharedImport,
+    copySensitive,
+    showToast,
+  } = useLoxvlt();
   const [passcode, setPasscode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,11 +59,14 @@ export const ImportShareModal: React.FC<ImportShareModalProps> = ({ token, onDis
   };
 
   const handleSaveToVault = async (item: SharedCredentialItem, idx: number) => {
+    if (!bundle) return;
     if (stage !== 'unlocked' || categories.length === 0) {
-      showToast('Unlock your LOXVLT vault first to save this credential.', 'info');
+      stagePendingSharedImport([item], bundle.senderLabel || 'Trusted Contact', 'signup');
+      close();
       return;
     }
     try {
+      const now = new Date().toISOString();
       const fallbackCat = categories.find((c) => c.data.name === 'Other') ?? categories[0];
       await saveCredential(null, {
         serviceName: item.serviceName,
@@ -56,14 +75,37 @@ export const ImportShareModal: React.FC<ImportShareModalProps> = ({ token, onDis
         userId: item.userId,
         password: item.password,
         categoryId: fallbackCat.id,
-        lastPasswordChangedAt: new Date().toISOString(),
+        lastPasswordChangedAt: now,
         notes: item.notes,
         isFavourite: false,
+        sharedFrom: bundle.senderLabel || 'Trusted Contact',
+        sharedReceivedAt: now,
       });
       setSavedIdx((prev) => ({ ...prev, [idx]: true }));
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not save credential.', 'error');
     }
+  };
+
+  const handleSaveAllUnlocked = async () => {
+    if (!bundle || stage !== 'unlocked' || categories.length === 0) return;
+    for (let i = 0; i < bundle.items.length; i++) {
+      if (!savedIdx[i]) {
+        await handleSaveToVault(bundle.items[i], i);
+      }
+    }
+  };
+
+  const handleCreateAccountAndSave = () => {
+    if (!bundle) return;
+    stagePendingSharedImport(bundle.items, bundle.senderLabel || 'Trusted Contact', 'signup');
+    close();
+  };
+
+  const handleSignInAndSave = () => {
+    if (!bundle) return;
+    stagePendingSharedImport(bundle.items, bundle.senderLabel || 'Trusted Contact', 'login');
+    close();
   };
 
   return (
@@ -174,6 +216,45 @@ export const ImportShareModal: React.FC<ImportShareModalProps> = ({ token, onDis
                 )}
               </div>
             ))}
+
+            {stage !== 'unlocked' ? (
+              <div className="rounded-2xl border border-cyan-500/35 bg-cyan-500/10 p-3.5 space-y-2.5">
+                <div className="text-xs font-semibold text-cyan-100">
+                  Save {bundle.items.length > 1 ? 'these credentials' : 'this credential'} securely
+                  in LOXVLT
+                </div>
+                <p className="text-[11px] text-cyan-200/85 leading-relaxed">
+                  Create a free zero-knowledge account to keep {bundle.items.length > 1 ? 'them' : 'it'}{' '}
+                  encrypted under your <strong>Shared Credentials</strong> section on Home.
+                </p>
+                <button
+                  type="button"
+                  onClick={handleCreateAccountAndSave}
+                  className="lox-btn-primary w-full py-2.5 text-xs"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  Create LOXVLT Account &amp; Save
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSignInAndSave}
+                  className="lox-btn-ghost w-full py-2 text-xs"
+                >
+                  Already have an account? Sign In &amp; Save
+                </button>
+              </div>
+            ) : (
+              bundle.items.some((_, i) => !savedIdx[i]) && (
+                <button
+                  type="button"
+                  onClick={() => void handleSaveAllUnlocked()}
+                  className="lox-btn-primary w-full py-2.5 text-xs"
+                >
+                  <Download className="w-4 h-4" />
+                  Save All to Shared Credentials
+                </button>
+              )
+            )}
 
             <button type="button" onClick={close} className="lox-btn-ghost w-full text-xs">
               Done &amp; Clear Link from Address Bar

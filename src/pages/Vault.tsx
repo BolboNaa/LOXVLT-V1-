@@ -72,7 +72,7 @@ export const Vault: React.FC = () => {
   };
 
   return (
-    <div className="px-4 pt-5 pb-28 space-y-4 safe-top">
+    <div className="px-4 pt-5 pb-28 lg:px-8 lg:py-8 lg:pb-12 space-y-4 safe-top">
       {/* Header */}
       <header className="flex items-center justify-between gap-2">
         <div>
@@ -204,7 +204,7 @@ export const Vault: React.FC = () => {
           </p>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
           {filtered.map((rec) => {
             const cat = categories.find((c) => c.id === rec.data.categoryId);
             const isShown = Boolean(revealedIds[rec.id]);

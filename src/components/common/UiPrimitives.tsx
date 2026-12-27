@@ -50,7 +50,7 @@ export const SheetModal: React.FC<{
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="lox-sheet-enter w-full max-w-[480px] max-h-[92dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-5 pb-8 shadow-2xl">
+      <div className="lox-sheet-enter w-full max-w-[480px] sm:max-w-[520px] max-h-[92dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-5 pb-8 shadow-2xl">
         <div className="flex items-start justify-between gap-3 mb-4">
           <div>
             <h2 className="text-lg font-bold tracking-tight">{title}</h2>

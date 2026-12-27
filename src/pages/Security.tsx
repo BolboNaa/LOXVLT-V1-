@@ -133,7 +133,7 @@ export const Security: React.FC = () => {
   };
 
   return (
-    <div className="px-4 pt-5 pb-28 space-y-4 safe-top">
+    <div className="px-4 pt-5 pb-28 lg:px-8 lg:py-8 lg:pb-12 space-y-4 safe-top">
       <header className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight flex items-center gap-2">

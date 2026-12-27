@@ -15,7 +15,7 @@ export const BottomNav: React.FC = () => {
   return (
     <nav
       aria-label="Primary navigation"
-      className="fixed bottom-0 left-1/2 -translate-x-1/2 z-40 w-full max-w-[480px] border-t border-[var(--border-subtle)] backdrop-blur-xl safe-bottom"
+      className="lg:hidden fixed bottom-0 left-1/2 -translate-x-1/2 z-40 w-full max-w-[480px] border-t border-[var(--border-subtle)] backdrop-blur-xl safe-bottom"
       style={{ backgroundColor: 'var(--bg-nav)' }}
     >
       <div className="grid grid-cols-4 px-2 pt-2">

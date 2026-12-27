@@ -3,6 +3,7 @@ import { LoxvltProvider, useLoxvlt } from './store/useLoxvltStore';
 import { readShareTokenFromHash } from './security';
 import { BrandLogo } from './components/common/BrandLogo';
 import { BottomNav } from './components/common/BottomNav';
+import { DesktopSidebar } from './components/common/DesktopSidebar';
 import { ToastBanner } from './components/common/UiPrimitives';
 import { ImportShareModal } from './components/settings/ImportShareModal';
 import { Onboarding } from './pages/Onboarding';
@@ -62,9 +63,10 @@ const AppRouter: React.FC = () => {
   }
 
   return (
-    <div className="lox-shell">
+    <div className="min-h-dvh w-full flex justify-center lg:justify-start">
       <ToastBanner toast={toast} />
-      <main>
+      <DesktopSidebar />
+      <main className="w-full max-w-[480px] lg:max-w-5xl lg:flex-1 lg:mx-auto min-h-dvh relative">
         {route === 'home' && <Home />}
         {route === 'vault' && <Vault />}
         {route === 'generator' && <Generator />}
