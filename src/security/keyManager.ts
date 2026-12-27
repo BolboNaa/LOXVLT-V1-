@@ -114,7 +114,8 @@ export async function initializeVaultKeyBundle(
   masterPassword: string,
   recoveryPhrase: string,
   params?: Argon2Params,
-  existingVaultId?: string
+  existingVaultId?: string,
+  onProgress?: (label: string) => void
 ): Promise<{ bundle: VaultKeyBundle; dek: Uint8Array }> {
   const vaultId = existingVaultId ?? generateUuid();
   const preferredParams = params ?? getRecommendedArgon2Params();
@@ -124,7 +125,7 @@ export async function initializeVaultKeyBundle(
 
   try {
     const [{ kekBytes, usedParams }, wrappedDekByRecovery] = await Promise.all([
-      deriveMasterKekForNewVault(masterPassword, kdfSalt, preferredParams),
+      deriveMasterKekForNewVault(masterPassword, kdfSalt, preferredParams, onProgress),
       wrapDekWithRecoveryPhrase(dek, vaultId, recoveryPhrase),
     ]);
     let wrappedDekByMaster: MasterKeyEnvelope;

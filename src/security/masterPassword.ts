@@ -1,8 +1,16 @@
 /**
- * Master Password KEK derivation via Argon2id (hash-wasm).
+ * Master Password KEK derivation via RFC 9106 Argon2id.
+ *
+ * Dual-engine strategy (bit-for-bit identical output):
+ *   1. Web Worker running hash-wasm (fastest, off the main thread).
+ *   2. Pure-JS cooperative argon2idAsync from @noble/hashes/argon2.js
+ *      (works even when Android Custom Tabs/WebViews block WASM or Workers,
+ *       and yields to the event loop so the UI & timeouts never freeze).
+ *
+ * NEVER calls synchronous WASM on the main thread.
  * Never stores, logs, or transmits the master password or derived KEK.
  */
-import { argon2id } from 'hash-wasm';
+import { argon2idAsync } from '@noble/hashes/argon2.js';
 import {
   CONSTRAINED_ARGON2_PARAMS,
   DEFAULT_ARGON2_PARAMS,
@@ -10,12 +18,12 @@ import {
   SecurityError,
   type Argon2Params,
 } from './securityTypes';
-import { base64UrlToBytes, bytesToBase64Url, randomBytes } from './cryptoEngine';
+import { base64UrlToBytes, bytesToBase64Url, randomBytes, utf8ToBytes } from './cryptoEngine';
 import { zeroBytes } from './secureMemory';
 
-const WORKER_READY_TIMEOUT_MS = 3500;
-const WORKER_COMPUTE_TIMEOUT_MS = 6000;
-const DIRECT_COMPUTE_TIMEOUT_MS = 10000;
+const WORKER_READY_TIMEOUT_MS = 2500;
+const WORKER_COMPUTE_TIMEOUT_MS = 4500;
+const JS_ASYNC_TIMEOUT_MS = 20000;
 
 export interface MasterPasswordStrength {
   score: number; // 0–4
@@ -193,28 +201,35 @@ async function runArgon2InWorker(
   });
 }
 
-async function runArgon2Direct(
+/**
+ * Pure-JS cooperative RFC 9106 Argon2id fallback (zero WASM, zero main-thread freeze).
+ * Produces bit-for-bit identical output to hash-wasm for the same parameters.
+ */
+async function runArgon2PureJsAsync(
   password: string,
   salt: Uint8Array,
   params: Argon2Params
 ): Promise<Uint8Array> {
-  // Yield a frame so UI state updates paint before WASM runs
-  await new Promise((r) => globalThis.setTimeout(r, 20));
-  const derived = await withTimeout(
-    argon2id({
-      password,
-      salt,
-      parallelism: params.parallelism,
-      iterations: params.iterations,
-      memorySize: params.memoryKiB,
-      hashLength: params.hashBytes,
-      outputType: 'binary',
-    }),
-    DIRECT_COMPUTE_TIMEOUT_MS,
-    'KDF_TIMEOUT',
-    'Argon2id key derivation timed out on this device.'
-  );
-  return new Uint8Array(derived);
+  const pwBytes = utf8ToBytes(password);
+  try {
+    const derived = await withTimeout(
+      argon2idAsync(pwBytes, salt, {
+        m: params.memoryKiB,
+        t: params.iterations,
+        p: params.parallelism,
+        dkLen: params.hashBytes,
+        version: params.version,
+        maxmem: 2 ** 32 - 1,
+        asyncTick: 10,
+      }),
+      JS_ASYNC_TIMEOUT_MS,
+      'KDF_TIMEOUT',
+      'Argon2id key derivation timed out on this device.'
+    );
+    return new Uint8Array(derived);
+  } finally {
+    zeroBytes(pwBytes);
+  }
 }
 
 /**
@@ -224,7 +239,8 @@ async function runArgon2Direct(
 export async function deriveMasterKek(
   masterPassword: string,
   saltBase64Url: string,
-  params: Argon2Params = DEFAULT_ARGON2_PARAMS
+  params: Argon2Params = DEFAULT_ARGON2_PARAMS,
+  onProgress?: (label: string) => void
 ): Promise<Uint8Array> {
   if (!masterPassword) {
     throw new SecurityError('EMPTY_MASTER_PASSWORD', 'Master password cannot be empty.');
@@ -240,12 +256,14 @@ export async function deriveMasterKek(
   try {
     if (typeof Worker !== 'undefined') {
       try {
+        onProgress?.('1/3 Deriving key (worker)…');
         return await runArgon2InWorker(masterPassword, salt, params);
       } catch {
-        // Worker unavailable, timed out, or failed — fall back cleanly to direct WASM
+        // Fall through cleanly to cooperative pure-JS Argon2id
       }
     }
-    return await runArgon2Direct(masterPassword, salt, params);
+    onProgress?.('1/3 Deriving key (JS)…');
+    return await runArgon2PureJsAsync(masterPassword, salt, params);
   } finally {
     zeroBytes(salt);
   }
@@ -253,14 +271,14 @@ export async function deriveMasterKek(
 
 /**
  * Derive a KEK for a NEW vault or master password rotation.
- * Always keeps mobile browsers responsive by choosing OWASP-minimum 19 MiB on
- * mobile/constrained devices and never running 64 MiB synchronously on the main thread.
- * Records the exact parameters used so vaults.kdf_parameters stays authoritative.
+ * Uses OWASP-minimum 19 MiB on mobile/constrained devices for snappy UX.
+ * Falls back cleanly to pure-JS cooperative argon2idAsync if WASM/Worker is blocked.
  */
 export async function deriveMasterKekForNewVault(
   masterPassword: string,
   saltBase64Url: string,
-  preferredParams?: Argon2Params
+  preferredParams?: Argon2Params,
+  onProgress?: (label: string) => void
 ): Promise<{ kekBytes: Uint8Array; usedParams: Argon2Params }> {
   const salt = base64UrlToBytes(saltBase64Url);
   try {
@@ -278,22 +296,24 @@ export async function deriveMasterKekForNewVault(
     if (typeof Worker !== 'undefined') {
       for (const candidate of workerCandidates) {
         try {
+          onProgress?.(`1/3 Deriving key (${Math.round(candidate.memoryKiB / 1024)}MB)…`);
           const kekBytes = await runArgon2InWorker(masterPassword, salt, candidate);
           return { kekBytes, usedParams: candidate };
         } catch {
-          // Try next candidate or direct fallback
+          // Try next candidate or cooperative pure-JS fallback
         }
       }
     }
 
-    // Never run 64 MiB directly on the main thread (prevents freezing mobile tabs)
-    const directParams =
+    // Cooperative pure-JS fallback (never blocks UI, zero WASM requirement)
+    const fallbackParams =
       startParams.memoryKiB > CONSTRAINED_ARGON2_PARAMS.memoryKiB
         ? { ...CONSTRAINED_ARGON2_PARAMS }
         : startParams;
 
-    const kekBytes = await runArgon2Direct(masterPassword, salt, directParams);
-    return { kekBytes, usedParams: directParams };
+    onProgress?.('1/3 Deriving key (JS)…');
+    const kekBytes = await runArgon2PureJsAsync(masterPassword, salt, fallbackParams);
+    return { kekBytes, usedParams: fallbackParams };
   } finally {
     zeroBytes(salt);
   }

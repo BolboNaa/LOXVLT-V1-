@@ -478,7 +478,7 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!mp || !phrase) throw new Error('Onboarding state expired. Please restart setup.');
 
       onProgress?.('1/3 Deriving key…');
-      const { bundle, dek } = await initializeVaultKeyBundle(mp, phrase);
+      const { bundle, dek } = await initializeVaultKeyBundle(mp, phrase, undefined, undefined, onProgress);
 
       onProgress?.('2/3 Creating vault keys…');
       const subKeys = await deriveVaultSubKeys(dek);
