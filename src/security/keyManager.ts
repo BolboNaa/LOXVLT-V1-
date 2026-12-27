@@ -21,7 +21,7 @@ import {
   randomBytes,
   utf8ToBytes,
 } from './cryptoEngine';
-import { deriveMasterKek, generateKdfSalt, getRecommendedArgon2Params } from './masterPassword';
+import { deriveMasterKek, deriveMasterKekForNewVault, generateKdfSalt, getRecommendedArgon2Params } from './masterPassword';
 import { wrapDekWithRecoveryPhrase } from './recoveryManager';
 import { zeroBytes } from './secureMemory';
 
@@ -117,16 +117,25 @@ export async function initializeVaultKeyBundle(
   existingVaultId?: string
 ): Promise<{ bundle: VaultKeyBundle; dek: Uint8Array }> {
   const vaultId = existingVaultId ?? generateUuid();
-  const kdfParameters = params ?? getRecommendedArgon2Params();
+  const preferredParams = params ?? getRecommendedArgon2Params();
   const kdfSalt = generateKdfSalt();
   const keyVersion = 1;
   const dek = generateVaultDek();
 
   try {
-    const [wrappedDekByMaster, wrappedDekByRecovery] = await Promise.all([
-      wrapDekWithMasterPassword(dek, vaultId, masterPassword, kdfSalt, kdfParameters, keyVersion),
+    const [{ kekBytes, usedParams }, wrappedDekByRecovery] = await Promise.all([
+      deriveMasterKekForNewVault(masterPassword, kdfSalt, preferredParams),
       wrapDekWithRecoveryPhrase(dek, vaultId, recoveryPhrase),
     ]);
+    let wrappedDekByMaster: MasterKeyEnvelope;
+    try {
+      const kek = await importAesGcmKey(kekBytes, false);
+      const aad = buildKeyWrapAad(vaultId, 'master', keyVersion);
+      const env = await aesGcmEncrypt(kek, dek, aad);
+      wrappedDekByMaster = { ...env, kv: keyVersion };
+    } finally {
+      zeroBytes(kekBytes);
+    }
 
     return {
       bundle: {
@@ -134,7 +143,7 @@ export async function initializeVaultKeyBundle(
         encryptionVersion: ENCRYPTION_VERSION,
         keyVersion,
         kdfSalt,
-        kdfParameters,
+        kdfParameters: usedParams,
         wrappedDekByMaster,
         wrappedDekByRecovery,
         encryptedVaultMeta: null,
@@ -163,16 +172,25 @@ export async function rotateMasterPasswordWrap(
   newParams: Argon2Params;
   newEnvelope: MasterKeyEnvelope;
 }> {
-  const newParams = params ?? getRecommendedArgon2Params();
+  const preferredParams = params ?? getRecommendedArgon2Params();
   const newSalt = generateKdfSalt();
   const newKeyVersion = currentKeyVersion + 1;
-  const newEnvelope = await wrapDekWithMasterPassword(
-    dek,
-    vaultId,
+  const { kekBytes, usedParams } = await deriveMasterKekForNewVault(
     newMasterPassword,
     newSalt,
-    newParams,
-    newKeyVersion
+    preferredParams
   );
-  return { newKeyVersion, newSalt, newParams, newEnvelope };
+  try {
+    const kek = await importAesGcmKey(kekBytes, false);
+    const aad = buildKeyWrapAad(vaultId, 'master', newKeyVersion);
+    const env = await aesGcmEncrypt(kek, dek, aad);
+    return {
+      newKeyVersion,
+      newSalt,
+      newParams: usedParams,
+      newEnvelope: { ...env, kv: newKeyVersion },
+    };
+  } finally {
+    zeroBytes(kekBytes);
+  }
 }

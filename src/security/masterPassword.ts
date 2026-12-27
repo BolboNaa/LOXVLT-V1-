@@ -13,6 +13,10 @@ import {
 import { base64UrlToBytes, bytesToBase64Url, randomBytes } from './cryptoEngine';
 import { zeroBytes } from './secureMemory';
 
+const WORKER_READY_TIMEOUT_MS = 4000;
+const WORKER_COMPUTE_TIMEOUT_MS = 12000;
+const DIRECT_COMPUTE_TIMEOUT_MS = 15000;
+
 export interface MasterPasswordStrength {
   score: number; // 0–4
   label: 'Too weak' | 'Weak' | 'Fair' | 'Strong' | 'Very strong';
@@ -65,57 +69,149 @@ export function generateKdfSalt(): string {
   return bytesToBase64Url(randomBytes(KDF_SALT_BYTES));
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, code: string, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = globalThis.setTimeout(() => reject(new SecurityError(code, message)), ms);
+    promise.then(
+      (value) => {
+        globalThis.clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        globalThis.clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 async function runArgon2InWorker(
   password: string,
   salt: Uint8Array,
   params: Argon2Params
 ): Promise<Uint8Array> {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./argon2Worker.ts', import.meta.url), {
-      type: 'module',
-    });
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL('./argon2Worker.ts', import.meta.url), {
+        type: 'module',
+      });
+    } catch (err) {
+      reject(new SecurityError('KDF_WORKER_INIT', err instanceof Error ? err.message : 'Worker unavailable.'));
+      return;
+    }
+
     const reqId = 1;
     const saltCopy = new Uint8Array(salt);
+    let settled = false;
+    let readyTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+    let computeTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
 
     const cleanup = () => {
+      if (readyTimer !== null) {
+        globalThis.clearTimeout(readyTimer);
+        readyTimer = null;
+      }
+      if (computeTimer !== null) {
+        globalThis.clearTimeout(computeTimer);
+        computeTimer = null;
+      }
+      worker.onmessage = null;
+      worker.onerror = null;
+      worker.onmessageerror = null;
       worker.terminate();
       zeroBytes(saltCopy);
     };
 
+    const fail = (code: string, message: string) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new SecurityError(code, message));
+    };
+
+    // Fail fast if mobile browser/WebView refuses to load module worker
+    readyTimer = globalThis.setTimeout(() => {
+      fail('KDF_WORKER_TIMEOUT', 'Argon2id worker did not initialize in time.');
+    }, WORKER_READY_TIMEOUT_MS);
+
     worker.onmessage = (
-      event: MessageEvent<{ id: number; ok: boolean; derived?: Uint8Array; error?: string }>
+      event: MessageEvent<{ id: number; ready?: boolean; ok?: boolean; derived?: Uint8Array; error?: string }>
     ) => {
-      if (event.data.id !== reqId) return;
+      if (event.data?.ready && event.data.id === 0) {
+        if (readyTimer !== null) {
+          globalThis.clearTimeout(readyTimer);
+          readyTimer = null;
+        }
+        return;
+      }
+      if (event.data?.id !== reqId || settled) return;
+      settled = true;
       cleanup();
       if (event.data.ok && event.data.derived) {
-        resolve(event.data.derived);
+        resolve(event.data.derived instanceof Uint8Array ? event.data.derived : new Uint8Array(event.data.derived));
       } else {
         reject(new SecurityError('KDF_FAILED', event.data.error ?? 'Argon2id worker failed.'));
       }
     };
 
     worker.onerror = (err) => {
-      cleanup();
-      reject(new SecurityError('KDF_WORKER_ERROR', err.message || 'Argon2id worker error.'));
+      fail('KDF_WORKER_ERROR', err.message || 'Argon2id worker error.');
     };
 
-    worker.postMessage(
-      {
-        id: reqId,
-        password,
-        salt: saltCopy,
-        memorySize: params.memoryKiB,
-        iterations: params.iterations,
-        parallelism: params.parallelism,
-        hashLength: params.hashBytes,
-      },
-      [saltCopy.buffer]
-    );
+    worker.onmessageerror = () => {
+      fail('KDF_WORKER_MESSAGE_ERROR', 'Argon2id worker returned an unreadable message.');
+    };
+
+    computeTimer = globalThis.setTimeout(() => {
+      fail('KDF_WORKER_TIMEOUT', 'Argon2id key derivation timed out in worker.');
+    }, WORKER_COMPUTE_TIMEOUT_MS);
+
+    try {
+      worker.postMessage(
+        {
+          id: reqId,
+          password,
+          salt: saltCopy,
+          memorySize: params.memoryKiB,
+          iterations: params.iterations,
+          parallelism: params.parallelism,
+          hashLength: params.hashBytes,
+        },
+        [saltCopy.buffer]
+      );
+    } catch (err) {
+      fail('KDF_WORKER_POST_ERROR', err instanceof Error ? err.message : 'Unable to send job to worker.');
+    }
   });
 }
 
+async function runArgon2Direct(
+  password: string,
+  salt: Uint8Array,
+  params: Argon2Params
+): Promise<Uint8Array> {
+  // Yield one frame so any button/loading state paints before WASM runs on main thread
+  await new Promise((r) => globalThis.setTimeout(r, 16));
+  const derived = await withTimeout(
+    argon2id({
+      password,
+      salt,
+      parallelism: params.parallelism,
+      iterations: params.iterations,
+      memorySize: params.memoryKiB,
+      hashLength: params.hashBytes,
+      outputType: 'binary',
+    }),
+    DIRECT_COMPUTE_TIMEOUT_MS,
+    'KDF_TIMEOUT',
+    'Argon2id key derivation timed out on this device.'
+  );
+  return new Uint8Array(derived);
+}
+
 /**
- * Derive a 256-bit Key Encryption Key (KEK_master) from the user's master password.
+ * Derive a 256-bit Key Encryption Key (KEK_master) using exact stored parameters.
  * Caller MUST call zeroBytes() on the returned Uint8Array once imported/used.
  */
 export async function deriveMasterKek(
@@ -135,27 +231,44 @@ export async function deriveMasterKek(
 
   const salt = base64UrlToBytes(saltBase64Url);
   try {
-    // Use Web Worker in browsers so UI remains silky smooth
     if (typeof Worker !== 'undefined') {
       try {
         return await runArgon2InWorker(masterPassword, salt, params);
       } catch {
-        // Graceful direct execution fallback if worker bundling is restricted
+        // Worker unavailable, timed out, or failed — fall back cleanly to direct WASM
       }
     }
-
-    const derived = await argon2id({
-      password: masterPassword,
-      salt,
-      parallelism: params.parallelism,
-      iterations: params.iterations,
-      memorySize: params.memoryKiB,
-      hashLength: params.hashBytes,
-      outputType: 'binary',
-    });
-    return new Uint8Array(derived);
+    return await runArgon2Direct(masterPassword, salt, params);
   } finally {
     zeroBytes(salt);
+  }
+}
+
+/**
+ * Derive a KEK for a NEW vault or master password rotation.
+ * Tries DEFAULT_ARGON2_PARAMS (64 MiB) first; if the device runs out of WASM memory
+ * or times out, cleanly retries with CONSTRAINED_ARGON2_PARAMS (19 MiB OWASP minimum)
+ * and returns the exact parameters used so vaults.kdf_parameters stays authoritative.
+ */
+export async function deriveMasterKekForNewVault(
+  masterPassword: string,
+  saltBase64Url: string,
+  preferredParams?: Argon2Params
+): Promise<{ kekBytes: Uint8Array; usedParams: Argon2Params }> {
+  const primary = preferredParams ?? DEFAULT_ARGON2_PARAMS;
+  try {
+    const kekBytes = await deriveMasterKek(masterPassword, saltBase64Url, primary);
+    return { kekBytes, usedParams: primary };
+  } catch {
+    if (primary.memoryKiB <= CONSTRAINED_ARGON2_PARAMS.memoryKiB) {
+      throw new SecurityError(
+        'KDF_FAILED',
+        'Unable to derive encryption key on this device. Please refresh and try again.'
+      );
+    }
+    const fallback = { ...CONSTRAINED_ARGON2_PARAMS };
+    const kekBytes = await deriveMasterKek(masterPassword, saltBase64Url, fallback);
+    return { kekBytes, usedParams: fallback };
   }
 }
 

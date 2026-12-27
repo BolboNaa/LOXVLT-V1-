@@ -478,14 +478,14 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!mp || !phrase) throw new Error('Onboarding state expired. Please restart setup.');
 
       const { bundle, dek } = await initializeVaultKeyBundle(mp, phrase);
-      pendingMasterPasswordRef.current = '';
-      setPendingRecoveryPhrase('');
 
       const subKeys = await deriveVaultSubKeys(dek);
       dekRef.current = dek;
       subKeysRef.current = subKeys;
 
       await createRemoteVaultBundle(user.id, bundle, verified);
+      pendingMasterPasswordRef.current = '';
+      setPendingRecoveryPhrase('');
       setVaultBundle(bundle);
       setRecoveryVerified(verified);
 

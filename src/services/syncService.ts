@@ -116,7 +116,7 @@ export async function createRemoteVaultBundle(
 
   const now = new Date().toISOString();
   const sb = getSupabase();
-  const { error } = await sb.from('vaults').insert({
+  const insertPromise = sb.from('vaults').insert({
     id: bundle.vaultId,
     user_id: userId,
     encryption_version: bundle.encryptionVersion,
@@ -130,6 +130,15 @@ export async function createRemoteVaultBundle(
     recovery_created_at: now,
     recovery_verified_at: recoveryVerified ? now : null,
   });
+
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    window.setTimeout(
+      () => reject(new Error('Cloud vault initialization timed out. Check your connection and retry.')),
+      20000
+    );
+  });
+
+  const { error } = await Promise.race([insertPromise, timeoutPromise]);
   if (error) throw new Error(`Failed to initialize cloud vault: ${error.message}`);
 }
 
