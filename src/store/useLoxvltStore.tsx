@@ -1,0 +1,1079 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from '@supabase/supabase-js';
+import { App as CapApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
+import { StatusBar, Style } from '@capacitor/status-bar';
+import {
+  base64UrlToBytes,
+  bytesToBase64Url,
+  createDefaultCategories,
+  decryptCategoryRecord,
+  decryptCredentialRecord,
+  decryptVaultMeta,
+  deriveVaultSubKeys,
+  encryptCategoryRecord,
+  encryptCredentialRecord,
+  encryptVaultMeta,
+  generateRecoveryPhrase,
+  generateUuid,
+  initializeVaultKeyBundle,
+  rotateMasterPasswordWrap,
+  unwrapDekWithMasterPassword,
+  unwrapDekWithRecoveryPhrase,
+  utf8ToBytes,
+  wrapDekWithRecoveryPhrase,
+  zeroBytes,
+  type CategoryRecord,
+  type CredentialPayload,
+  type CredentialRecord,
+  type DerivedSubKeys,
+  type EncryptedDbRecord,
+  type VaultKeyBundle,
+  type VaultMetaPayload,
+} from '../security';
+import { getSecurityAdapter, type BiometricStatus } from '../platform';
+import {
+  getCurrentSession,
+  reauthenticateWithPassword,
+  resendVerificationEmail,
+  signInAccount,
+  signOutAccount,
+  signUpAccount,
+} from '../services/authService';
+import { getSupabase, isSupabaseConfigured } from '../services/supabase';
+import {
+  deleteLocalDeviceWrap,
+  getAllEncryptedCategories,
+  getAllEncryptedCredentials,
+  getLocalDeviceWrap,
+  loadLocalPreferences,
+  saveLocalDeviceWrap,
+  saveLocalPreferences,
+  wipeAllLocalEncryptedCache,
+  type LocalPreferences,
+} from '../services/localCache';
+import {
+  createRemoteVaultBundle,
+  fetchRemoteVaultBundle,
+  saveAndQueueRecord,
+  synchronizeVault,
+  updateRemoteMasterWrap,
+  updateRemoteRecoveryWrap,
+  updateRemoteVaultMeta,
+} from '../services/syncService';
+import {
+  listTrustedDevices,
+  registerCurrentDevice,
+  requestRemoteAccountDeletion,
+  revokeTrustedDevice,
+  type TrustedDevice,
+} from '../services/deviceService';
+
+export type AppRoute = 'home' | 'vault' | 'security' | 'settings' | 'generator' | 'about';
+export type AuthStage =
+  | 'booting'
+  | 'welcome'
+  | 'login'
+  | 'signup'
+  | 'verify-email'
+  | 'onboarding-master'
+  | 'onboarding-recovery'
+  | 'onboarding-biometric'
+  | 'locked'
+  | 'unlocked';
+
+export interface ToastMessage {
+  id: string;
+  text: string;
+  tone: 'info' | 'success' | 'error';
+}
+
+interface LoxvltContextValue {
+  stage: AuthStage;
+  setStage: (s: AuthStage) => void;
+  route: AppRoute;
+  navigate: (r: AppRoute) => void;
+  user: User | null;
+  pendingEmail: string;
+  vaultBundle: VaultKeyBundle | null;
+  recoveryVerified: boolean;
+  biometricStatus: BiometricStatus;
+  hasLocalBiometricWrap: boolean;
+  preferences: LocalPreferences;
+  updatePreferences: (patch: Partial<LocalPreferences>) => void;
+  credentials: CredentialRecord[];
+  categories: CategoryRecord[];
+  vaultMeta: VaultMetaPayload;
+  trustedDevices: TrustedDevice[];
+  syncing: boolean;
+  online: boolean;
+  lastError: string | null;
+  clearError: () => void;
+  toast: ToastMessage | null;
+  showToast: (text: string, tone?: ToastMessage['tone']) => void;
+  // Auth
+  handleSignUp: (email: string, password: string, displayName: string) => Promise<void>;
+  handleSignIn: (email: string, password: string) => Promise<void>;
+  handleResendVerification: () => Promise<void>;
+  handleSignOut: () => Promise<void>;
+  // Onboarding & Unlock
+  pendingRecoveryPhrase: string;
+  completeMasterPasswordStep: (masterPassword: string) => Promise<string>;
+  completeRecoverySetup: (verified: boolean) => Promise<void>;
+  setupBiometricUnlock: () => Promise<boolean>;
+  skipBiometricSetup: () => void;
+  unlockWithMasterPassword: (masterPassword: string) => Promise<void>;
+  unlockWithRecoveryPhrase: (phrase: string) => Promise<void>;
+  unlockWithBiometrics: () => Promise<boolean>;
+  lockVault: () => void;
+  // Vault CRUD
+  saveCredential: (
+    existing: CredentialRecord | null,
+    payload: Omit<CredentialPayload, 'schemaVersion' | 'createdAt' | 'updatedAt'> & {
+      lastPasswordChangedAt?: string;
+    }
+  ) => Promise<CredentialRecord>;
+  deleteCredential: (record: CredentialRecord) => Promise<void>;
+  toggleFavourite: (record: CredentialRecord) => Promise<void>;
+  markCredentialAccessed: (record: CredentialRecord) => Promise<void>;
+  saveCategory: (existing: CategoryRecord | null, name: string, icon: string) => Promise<void>;
+  deleteCustomCategory: (category: CategoryRecord) => Promise<void>;
+  saveFavoritePhrase: (phrase: string) => Promise<void>;
+  // Security ops
+  changeMasterPassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  rotateRecoveryKey: (newPhrase: string) => Promise<void>;
+  toggleBiometrics: (enabled: boolean) => Promise<void>;
+  copySensitive: (text: string, label: string, overrideSeconds?: number) => Promise<void>;
+  syncNow: () => Promise<void>;
+  refreshDevices: () => Promise<void>;
+  revokeDevice: (deviceId: string) => Promise<void>;
+  exportDekForPairing: () => Uint8Array | null;
+  deleteAccountPermanently: (accountPassword: string) => Promise<void>;
+}
+
+const LoxvltContext = createContext<LoxvltContextValue | null>(null);
+
+const KEYSTORE_ALIAS_PREFIX = 'loxvlt_dek_wrap_';
+
+export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const adapter = useMemo(() => getSecurityAdapter(), []);
+  const [stage, setStage] = useState<AuthStage>('booting');
+  const [route, setRoute] = useState<AppRoute>('home');
+  const [user, setUser] = useState<User | null>(null);
+  const [pendingEmail, setPendingEmail] = useState('');
+  const [vaultBundle, setVaultBundle] = useState<VaultKeyBundle | null>(null);
+  const [recoveryVerified, setRecoveryVerified] = useState(false);
+  const [biometricStatus, setBiometricStatus] = useState<BiometricStatus>({
+    available: false,
+    strongBiometric: false,
+    hasDeviceCredential: false,
+    hasStrongBox: false,
+  });
+  const [hasLocalBiometricWrap, setHasLocalBiometricWrap] = useState(false);
+  const [preferences, setPreferences] = useState<LocalPreferences>(() => loadLocalPreferences());
+  const [credentials, setCredentials] = useState<CredentialRecord[]>([]);
+  const [categories, setCategories] = useState<CategoryRecord[]>([]);
+  const [vaultMeta, setVaultMeta] = useState<VaultMetaPayload>({
+    schemaVersion: 1,
+    initialFavoritePhrase: '',
+    updatedAt: new Date().toISOString(),
+  });
+  const [trustedDevices, setTrustedDevices] = useState<TrustedDevice[]>([]);
+  const [syncing, setSyncing] = useState(false);
+  const [online, setOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [lastError, setLastError] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  // Ephemeral in-memory cryptographic state — cleared immediately on lock/background
+  const dekRef = useRef<Uint8Array | null>(null);
+  const subKeysRef = useRef<DerivedSubKeys | null>(null);
+  const pendingMasterPasswordRef = useRef<string>('');
+  const [pendingRecoveryPhrase, setPendingRecoveryPhrase] = useState('');
+  const inactivityTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((text: string, tone: ToastMessage['tone'] = 'info') => {
+    const id = generateUuid();
+    setToast({ id, text, tone });
+    window.setTimeout(() => {
+      setToast((prev) => (prev?.id === id ? null : prev));
+    }, 3200);
+  }, []);
+
+  const clearError = useCallback(() => setLastError(null), []);
+
+  // Theme application
+  useEffect(() => {
+    const root = document.documentElement;
+    if (preferences.theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', preferences.theme === 'dark' ? '#090c14' : '#f4f6fb');
+    }
+    if (Capacitor.isNativePlatform()) {
+      void StatusBar.setStyle({
+        style: preferences.theme === 'dark' ? Style.Dark : Style.Light,
+      }).catch(() => undefined);
+    }
+  }, [preferences.theme]);
+
+  const updatePreferences = useCallback((patch: Partial<LocalPreferences>) => {
+    setPreferences((prev) => {
+      const next = { ...prev, ...patch };
+      saveLocalPreferences(next);
+      return next;
+    });
+  }, []);
+
+  // Network listeners
+  useEffect(() => {
+    const onOnline = () => setOnline(true);
+    const onOffline = () => setOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  // Android FLAG_SECURE enabled while app runs
+  useEffect(() => {
+    void adapter.setSecureScreen(true).catch(() => undefined);
+    void adapter
+      .getBiometricStatus()
+      .then((status) => setBiometricStatus(status))
+      .catch(() => undefined);
+  }, [adapter]);
+
+  const wipeEphemeralMemory = useCallback(() => {
+    zeroBytes(dekRef.current);
+    dekRef.current = null;
+    subKeysRef.current = null;
+    pendingMasterPasswordRef.current = '';
+    setPendingRecoveryPhrase('');
+    setCredentials([]);
+    setCategories([]);
+    setVaultMeta({
+      schemaVersion: 1,
+      initialFavoritePhrase: '',
+      updatedAt: new Date().toISOString(),
+    });
+  }, []);
+
+  const lockVault = useCallback(() => {
+    wipeEphemeralMemory();
+    setStage((prev) => (prev === 'unlocked' ? 'locked' : prev));
+  }, [wipeEphemeralMemory]);
+
+  // Auto-lock on inactivity
+  const resetInactivityTimer = useCallback(() => {
+    if (inactivityTimerRef.current !== null) {
+      window.clearTimeout(inactivityTimerRef.current);
+      inactivityTimerRef.current = null;
+    }
+    if (stage !== 'unlocked' || preferences.autoLockMinutes <= 0) return;
+    inactivityTimerRef.current = window.setTimeout(() => {
+      lockVault();
+      showToast('Vault auto-locked due to inactivity.', 'info');
+    }, preferences.autoLockMinutes * 60 * 1000);
+  }, [lockVault, preferences.autoLockMinutes, showToast, stage]);
+
+  useEffect(() => {
+    if (stage !== 'unlocked') return;
+    resetInactivityTimer();
+    const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'scroll'];
+    const handler = () => resetInactivityTimer();
+    for (const ev of events) window.addEventListener(ev, handler, { passive: true });
+    return () => {
+      for (const ev of events) window.removeEventListener(ev, handler);
+      if (inactivityTimerRef.current !== null) window.clearTimeout(inactivityTimerRef.current);
+    };
+  }, [resetInactivityTimer, stage]);
+
+  // Lock on background / visibility change
+  useEffect(() => {
+    if (!preferences.lockOnBackground || stage !== 'unlocked') return;
+    const onVisibility = () => {
+      if (document.hidden && preferences.autoLockMinutes === 0) {
+        lockVault();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    let removeCap: (() => void) | undefined;
+    if (Capacitor.isNativePlatform()) {
+      void CapApp.addListener('appStateChange', ({ isActive }) => {
+        if (!isActive && preferences.autoLockMinutes === 0) {
+          lockVault();
+        }
+      }).then((handle) => {
+        removeCap = () => void handle.remove();
+      });
+    }
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      removeCap?.();
+    };
+  }, [lockVault, preferences.autoLockMinutes, preferences.lockOnBackground, stage]);
+
+  const decryptAndLoadVault = useCallback(
+    async (
+      bundle: VaultKeyBundle,
+      encCreds: EncryptedDbRecord[],
+      encCats: EncryptedDbRecord[],
+      subKeys: DerivedSubKeys
+    ) => {
+      const [decCreds, decCats] = await Promise.all([
+        Promise.all(
+          encCreds.map((c) => decryptCredentialRecord(c, subKeys).catch(() => null))
+        ),
+        Promise.all(
+          encCats.map((c) => decryptCategoryRecord(c, subKeys).catch(() => null))
+        ),
+      ]);
+
+      setCredentials(
+        decCreds
+          .filter((r): r is CredentialRecord => r !== null && !r.isDeleted)
+          .sort((a, b) => Date.parse(b.data.updatedAt) - Date.parse(a.data.updatedAt))
+      );
+
+      let loadedCats = decCats.filter((r): r is CategoryRecord => r !== null && !r.isDeleted);
+      if (loadedCats.length === 0) {
+        loadedCats = createDefaultCategories(bundle.vaultId);
+      }
+      setCategories(loadedCats);
+
+      if (bundle.encryptedVaultMeta) {
+        try {
+          const meta = await decryptVaultMeta(bundle.vaultId, bundle.encryptedVaultMeta, subKeys);
+          setVaultMeta(meta);
+        } catch {
+          // ignore unreadable meta envelope
+        }
+      }
+    },
+    []
+  );
+
+  const loadAccountState = useCallback(async (authUser: User) => {
+    setUser(authUser);
+    setLastError(null);
+    const wrap = await getLocalDeviceWrap(authUser.id);
+    setHasLocalBiometricWrap(Boolean(wrap));
+
+    try {
+      const { bundle, recoveryVerifiedAt } = await fetchRemoteVaultBundle(authUser.id);
+      if (!bundle) {
+        setVaultBundle(null);
+        setStage('onboarding-master');
+      } else {
+        setVaultBundle(bundle);
+        setRecoveryVerified(Boolean(recoveryVerifiedAt));
+        setStage('locked');
+      }
+    } catch (err) {
+      setLastError(err instanceof Error ? err.message : 'Unable to reach vault metadata.');
+      setStage('locked');
+    }
+  }, []);
+
+  // Boot session check
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const session = await getCurrentSession();
+        if (!active) return;
+        if (session?.user) {
+          await loadAccountState(session.user);
+        } else {
+          setStage('welcome');
+        }
+      } catch {
+        if (active) setStage('welcome');
+      }
+    })();
+
+    if (!isSupabaseConfigured) return;
+    const sb = getSupabase();
+    const {
+      data: { subscription },
+    } = sb.auth.onAuthStateChange((_event, session) => {
+      if (!session) {
+        setUser(null);
+      }
+    });
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [loadAccountState]);
+
+  const navigate = useCallback((r: AppRoute) => {
+    setRoute(r);
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, []);
+
+  const handleSignUp = useCallback(
+    async (email: string, password: string, displayName: string) => {
+      setLastError(null);
+      const res = await signUpAccount(email, password, displayName);
+      setPendingEmail(email.trim());
+      if (res.needsEmailVerification) {
+        setStage('verify-email');
+        showToast('Verification link sent. Check your inbox.', 'info');
+      } else if (res.user) {
+        await loadAccountState(res.user);
+      }
+    },
+    [loadAccountState, showToast]
+  );
+
+  const handleSignIn = useCallback(
+    async (email: string, password: string) => {
+      setLastError(null);
+      const res = await signInAccount(email, password);
+      if (res.user) {
+        await loadAccountState(res.user);
+      }
+    },
+    [loadAccountState]
+  );
+
+  const handleResendVerification = useCallback(async () => {
+    if (!pendingEmail) return;
+    await resendVerificationEmail(pendingEmail);
+    showToast('Verification email resent.', 'success');
+  }, [pendingEmail, showToast]);
+
+  const handleSignOut = useCallback(async () => {
+    wipeEphemeralMemory();
+    await signOutAccount();
+    setUser(null);
+    setVaultBundle(null);
+    setTrustedDevices([]);
+    setStage('welcome');
+    setRoute('home');
+  }, [wipeEphemeralMemory]);
+
+  const completeMasterPasswordStep = useCallback(async (masterPassword: string): Promise<string> => {
+    pendingMasterPasswordRef.current = masterPassword;
+    const phrase = generateRecoveryPhrase();
+    setPendingRecoveryPhrase(phrase);
+    setStage('onboarding-recovery');
+    return phrase;
+  }, []);
+
+  const completeRecoverySetup = useCallback(
+    async (verified: boolean) => {
+      if (!user) throw new Error('Account session missing.');
+      const mp = pendingMasterPasswordRef.current;
+      const phrase = pendingRecoveryPhrase;
+      if (!mp || !phrase) throw new Error('Onboarding state expired. Please restart setup.');
+
+      const { bundle, dek } = await initializeVaultKeyBundle(mp, phrase);
+      pendingMasterPasswordRef.current = '';
+      setPendingRecoveryPhrase('');
+
+      const subKeys = await deriveVaultSubKeys(dek);
+      dekRef.current = dek;
+      subKeysRef.current = subKeys;
+
+      await createRemoteVaultBundle(user.id, bundle, verified);
+      setVaultBundle(bundle);
+      setRecoveryVerified(verified);
+
+      // Seed & encrypt all 8 default categories
+      const defaultCats = createDefaultCategories(bundle.vaultId);
+      await Promise.all(
+        defaultCats.map(async (cat) => {
+          const enc = await encryptCategoryRecord(cat, subKeys);
+          await saveAndQueueRecord(user.id, 'encrypted_categories', enc);
+        })
+      );
+      setCategories(defaultCats);
+
+      // Register current device
+      const reg = await registerCurrentDevice(user.id, bundle.vaultId, preferences.deviceId);
+      if (reg) {
+        updatePreferences({ deviceId: reg.id, lastUnlockAt: new Date().toISOString() });
+        setTrustedDevices([reg]);
+      } else {
+        updatePreferences({ lastUnlockAt: new Date().toISOString() });
+      }
+
+      if (biometricStatus.available && biometricStatus.strongBiometric) {
+        setStage('onboarding-biometric');
+      } else {
+        setStage('unlocked');
+        setRoute('home');
+        showToast('Zero-knowledge vault initialized.', 'success');
+      }
+    },
+    [biometricStatus, pendingRecoveryPhrase, preferences.deviceId, showToast, updatePreferences, user]
+  );
+
+  const setupBiometricUnlock = useCallback(async (): Promise<boolean> => {
+    if (!user || !vaultBundle || !dekRef.current) return false;
+    if (!biometricStatus.available) {
+      setStage('unlocked');
+      setRoute('home');
+      return false;
+    }
+    const alias = `${KEYSTORE_ALIAS_PREFIX}${vaultBundle.vaultId}`;
+    const generated = await adapter.generateDeviceKey(alias, true);
+    if (!generated) return false;
+
+    const aadBase64 = bytesToBase64Url(
+      utf8ToBytes(`loxvlt:v1|vault=${vaultBundle.vaultId}|purpose=device`)
+    );
+    const wrapped = await adapter.wrapDekWithKeystore({
+      alias,
+      dekBase64: bytesToBase64Url(dekRef.current),
+      aadBase64,
+      promptTitle: 'Enable Biometric Unlock',
+      promptSubtitle: 'Protect your local LOXVLT vault key',
+      requireBiometric: true,
+    });
+    if (wrapped.invalidated) {
+      showToast('Device biometric key could not be created.', 'error');
+      return false;
+    }
+
+    await saveLocalDeviceWrap(user.id, {
+      alias,
+      ciphertext: wrapped.ciphertext,
+      iv: wrapped.iv,
+      aadBase64,
+      vaultId: vaultBundle.vaultId,
+      createdAt: new Date().toISOString(),
+    });
+    setHasLocalBiometricWrap(true);
+    updatePreferences({ biometricEnabled: true });
+    setStage('unlocked');
+    setRoute('home');
+    showToast('Biometric unlock enabled via Android Keystore.', 'success');
+    return true;
+  }, [adapter, biometricStatus.available, showToast, updatePreferences, user, vaultBundle]);
+
+  const skipBiometricSetup = useCallback(() => {
+    setStage('unlocked');
+    setRoute('home');
+    showToast('Vault ready. You can enable biometrics later in Security.', 'info');
+  }, [showToast]);
+
+  const finishUnlockWithDek = useCallback(
+    async (authUser: User, bundle: VaultKeyBundle, dek: Uint8Array) => {
+      const subKeys = await deriveVaultSubKeys(dek);
+      dekRef.current = dek;
+      subKeysRef.current = subKeys;
+
+      const [cachedCreds, cachedCats] = await Promise.all([
+        getAllEncryptedCredentials(bundle.vaultId),
+        getAllEncryptedCategories(bundle.vaultId),
+      ]);
+      await decryptAndLoadVault(bundle, cachedCreds, cachedCats, subKeys);
+
+      const now = new Date().toISOString();
+      updatePreferences({ lastUnlockAt: now });
+      setStage('unlocked');
+      setRoute('home');
+
+      // Background sync + device registration without blocking UI
+      void (async () => {
+        try {
+          setSyncing(true);
+          const syncRes = await synchronizeVault(authUser.id, bundle.vaultId);
+          await decryptAndLoadVault(bundle, syncRes.credentials, syncRes.categories, subKeys);
+          updatePreferences({ lastSyncAt: syncRes.syncedAt });
+          const reg = await registerCurrentDevice(authUser.id, bundle.vaultId, preferences.deviceId);
+          if (reg) updatePreferences({ deviceId: reg.id });
+          const devs = await listTrustedDevices(bundle.vaultId);
+          setTrustedDevices(devs);
+        } catch {
+          // Offline mode remains usable with cached encrypted records
+        } finally {
+          setSyncing(false);
+        }
+      })();
+    },
+    [decryptAndLoadVault, preferences.deviceId, updatePreferences]
+  );
+
+  const unlockWithMasterPassword = useCallback(
+    async (masterPassword: string) => {
+      if (!user || !vaultBundle) {
+        throw new Error('Vault metadata not loaded. Check connection and try again.');
+      }
+      const dek = await unwrapDekWithMasterPassword(
+        vaultBundle.wrappedDekByMaster,
+        vaultBundle.vaultId,
+        masterPassword,
+        vaultBundle.kdfSalt,
+        vaultBundle.kdfParameters
+      );
+      await finishUnlockWithDek(user, vaultBundle, dek);
+      showToast('Vault unlocked.', 'success');
+    },
+    [finishUnlockWithDek, showToast, user, vaultBundle]
+  );
+
+  const unlockWithRecoveryPhrase = useCallback(
+    async (phrase: string) => {
+      if (!user || !vaultBundle) {
+        throw new Error('Vault metadata not loaded.');
+      }
+      const dek = await unwrapDekWithRecoveryPhrase(
+        vaultBundle.wrappedDekByRecovery,
+        vaultBundle.vaultId,
+        phrase
+      );
+      await finishUnlockWithDek(user, vaultBundle, dek);
+      showToast('Vault restored with recovery key. Consider updating your master password.', 'success');
+    },
+    [finishUnlockWithDek, showToast, user, vaultBundle]
+  );
+
+  const unlockWithBiometrics = useCallback(async (): Promise<boolean> => {
+    if (!user || !vaultBundle) return false;
+    const wrap = await getLocalDeviceWrap(user.id);
+    if (!wrap) return false;
+
+    const res = await adapter.unwrapDekWithKeystore({
+      alias: wrap.alias,
+      ciphertext: wrap.ciphertext,
+      iv: wrap.iv,
+      aadBase64: wrap.aadBase64,
+      promptTitle: 'Unlock LOXVLT',
+      promptSubtitle: 'Verify identity to decrypt your local vault key',
+      requireBiometric: true,
+    });
+
+    if (res.invalidated) {
+      await deleteLocalDeviceWrap(user.id);
+      await adapter.deleteDeviceKey(wrap.alias).catch(() => undefined);
+      setHasLocalBiometricWrap(false);
+      updatePreferences({ biometricEnabled: false });
+      showToast(
+        'Device biometrics changed. Keystore key invalidated — unlock with Master Password.',
+        'error'
+      );
+      return false;
+    }
+    if (res.cancelled || !res.dekBase64) return false;
+
+    const dek = base64UrlToBytes(res.dekBase64);
+    await finishUnlockWithDek(user, vaultBundle, dek);
+    showToast('Unlocked with biometrics.', 'success');
+    return true;
+  }, [adapter, finishUnlockWithDek, showToast, updatePreferences, user, vaultBundle]);
+
+  const saveCredential = useCallback(
+    async (
+      existing: CredentialRecord | null,
+      payload: Omit<CredentialPayload, 'schemaVersion' | 'createdAt' | 'updatedAt'> & {
+        lastPasswordChangedAt?: string;
+      }
+    ): Promise<CredentialRecord> => {
+      if (!user || !vaultBundle || !subKeysRef.current) {
+        throw new Error('Vault is locked.');
+      }
+      const now = new Date().toISOString();
+      const passwordChanged = existing ? existing.data.password !== payload.password : true;
+      const lastChanged =
+        payload.lastPasswordChangedAt &&
+        (!existing || payload.lastPasswordChangedAt !== existing.data.lastPasswordChangedAt)
+          ? payload.lastPasswordChangedAt
+          : passwordChanged
+            ? now
+            : existing?.data.lastPasswordChangedAt ?? now;
+
+      const record: CredentialRecord = {
+        id: existing?.id ?? generateUuid(),
+        vaultId: vaultBundle.vaultId,
+        revision: (existing?.revision ?? 0) + 1,
+        isDeleted: false,
+        clientUpdatedAt: now,
+        data: {
+          schemaVersion: 1,
+          serviceName: payload.serviceName.trim(),
+          websiteUrl: payload.websiteUrl?.trim() || undefined,
+          username: payload.username?.trim() || undefined,
+          userId: payload.userId?.trim() || undefined,
+          password: payload.password,
+          categoryId: payload.categoryId,
+          lastPasswordChangedAt: lastChanged,
+          notes: payload.notes?.trim() || undefined,
+          isFavourite: payload.isFavourite,
+          createdAt: existing?.data.createdAt ?? now,
+          updatedAt: now,
+          lastAccessedAt: existing?.data.lastAccessedAt ?? now,
+        },
+      };
+
+      const enc = await encryptCredentialRecord(record, subKeysRef.current);
+      const { synced } = await saveAndQueueRecord(user.id, 'encrypted_credentials', enc);
+      setCredentials((prev) => {
+        const filtered = prev.filter((r) => r.id !== record.id);
+        return [record, ...filtered].sort(
+          (a, b) => Date.parse(b.data.updatedAt) - Date.parse(a.data.updatedAt)
+        );
+      });
+      if (synced) updatePreferences({ lastSyncAt: now });
+      showToast(synced ? 'Credential encrypted & synced.' : 'Encrypted locally (sync queued).', 'success');
+      return record;
+    },
+    [showToast, updatePreferences, user, vaultBundle]
+  );
+
+  const deleteCredential = useCallback(
+    async (record: CredentialRecord) => {
+      if (!user || !subKeysRef.current) throw new Error('Vault is locked.');
+      const now = new Date().toISOString();
+      const tombstone: CredentialRecord = {
+        ...record,
+        revision: record.revision + 1,
+        isDeleted: true,
+        clientUpdatedAt: now,
+        data: { ...record.data, updatedAt: now },
+      };
+      const enc = await encryptCredentialRecord(tombstone, subKeysRef.current);
+      await saveAndQueueRecord(user.id, 'encrypted_credentials', enc);
+      setCredentials((prev) => prev.filter((r) => r.id !== record.id));
+      showToast('Credential deleted.', 'info');
+    },
+    [showToast, user]
+  );
+
+  const toggleFavourite = useCallback(
+    async (record: CredentialRecord) => {
+      await saveCredential(record, {
+        ...record.data,
+        isFavourite: !record.data.isFavourite,
+      });
+    },
+    [saveCredential]
+  );
+
+  const markCredentialAccessed = useCallback(
+    async (record: CredentialRecord) => {
+      if (!user || !subKeysRef.current) return;
+      const now = new Date().toISOString();
+      const updated: CredentialRecord = {
+        ...record,
+        revision: record.revision + 1,
+        clientUpdatedAt: now,
+        data: { ...record.data, lastAccessedAt: now },
+      };
+      setCredentials((prev) => prev.map((r) => (r.id === record.id ? updated : r)));
+      const enc = await encryptCredentialRecord(updated, subKeysRef.current);
+      void saveAndQueueRecord(user.id, 'encrypted_credentials', enc);
+    },
+    [user]
+  );
+
+  const saveCategory = useCallback(
+    async (existing: CategoryRecord | null, name: string, icon: string) => {
+      if (!user || !vaultBundle || !subKeysRef.current) throw new Error('Vault is locked.');
+      const now = new Date().toISOString();
+      const cat: CategoryRecord = {
+        id: existing?.id ?? generateUuid(),
+        vaultId: vaultBundle.vaultId,
+        revision: (existing?.revision ?? 0) + 1,
+        isDeleted: false,
+        clientUpdatedAt: now,
+        data: {
+          schemaVersion: 1,
+          name: name.trim(),
+          icon,
+          isDefault: existing?.data.isDefault ?? false,
+          createdAt: existing?.data.createdAt ?? now,
+          updatedAt: now,
+        },
+      };
+      const enc = await encryptCategoryRecord(cat, subKeysRef.current);
+      await saveAndQueueRecord(user.id, 'encrypted_categories', enc);
+      setCategories((prev) => {
+        const exists = prev.some((c) => c.id === cat.id);
+        return exists ? prev.map((c) => (c.id === cat.id ? cat : c)) : [...prev, cat];
+      });
+      showToast(existing ? 'Category updated.' : 'Category created.', 'success');
+    },
+    [showToast, user, vaultBundle]
+  );
+
+  const deleteCustomCategory = useCallback(
+    async (category: CategoryRecord) => {
+      if (!user || !vaultBundle || !subKeysRef.current) throw new Error('Vault is locked.');
+      if (category.data.isDefault) {
+        showToast('Default categories cannot be deleted.', 'error');
+        return;
+      }
+      const fallbackCat =
+        categories.find((c) => c.data.name === 'Other' && c.id !== category.id) ??
+        categories.find((c) => c.id !== category.id);
+      if (!fallbackCat) {
+        showToast('At least one category must remain.', 'error');
+        return;
+      }
+
+      // Safely reassign orphaned credentials before deleting category
+      const orphaned = credentials.filter((cr) => cr.data.categoryId === category.id);
+      for (const cred of orphaned) {
+        await saveCredential(cred, {
+          ...cred.data,
+          categoryId: fallbackCat.id,
+        });
+      }
+
+      const now = new Date().toISOString();
+      const tombstone: CategoryRecord = {
+        ...category,
+        revision: category.revision + 1,
+        isDeleted: true,
+        clientUpdatedAt: now,
+        data: { ...category.data, updatedAt: now },
+      };
+      const enc = await encryptCategoryRecord(tombstone, subKeysRef.current);
+      await saveAndQueueRecord(user.id, 'encrypted_categories', enc);
+      setCategories((prev) => prev.filter((c) => c.id !== category.id));
+      showToast(
+        orphaned.length > 0
+          ? `Category deleted. ${orphaned.length} credential(s) moved to ${fallbackCat.data.name}.`
+          : 'Category deleted.',
+        'info'
+      );
+    },
+    [categories, credentials, saveCredential, showToast, user, vaultBundle]
+  );
+
+  const saveFavoritePhrase = useCallback(
+    async (phrase: string) => {
+      if (!user || !vaultBundle || !subKeysRef.current) throw new Error('Vault is locked.');
+      const nextMeta: VaultMetaPayload = {
+        ...vaultMeta,
+        schemaVersion: 1,
+        initialFavoritePhrase: phrase.trim(),
+        updatedAt: new Date().toISOString(),
+      };
+      const env = await encryptVaultMeta(vaultBundle.vaultId, nextMeta, subKeysRef.current);
+      const updatedBundle = await updateRemoteVaultMeta(user.id, vaultBundle, env);
+      setVaultBundle(updatedBundle);
+      setVaultMeta(nextMeta);
+      showToast('Favorite phrase encrypted & saved.', 'success');
+    },
+    [showToast, user, vaultBundle, vaultMeta]
+  );
+
+  const changeMasterPassword = useCallback(
+    async (currentPassword: string, newPassword: string) => {
+      if (!user || !vaultBundle || !dekRef.current) throw new Error('Vault is locked.');
+      // Verify current master password locally first
+      const checkDek = await unwrapDekWithMasterPassword(
+        vaultBundle.wrappedDekByMaster,
+        vaultBundle.vaultId,
+        currentPassword,
+        vaultBundle.kdfSalt,
+        vaultBundle.kdfParameters
+      );
+      zeroBytes(checkDek);
+
+      const rotated = await rotateMasterPasswordWrap(
+        dekRef.current,
+        vaultBundle.vaultId,
+        vaultBundle.keyVersion,
+        newPassword
+      );
+      const updated = await updateRemoteMasterWrap({
+        userId: user.id,
+        bundle: vaultBundle,
+        expectedKeyVersion: vaultBundle.keyVersion,
+        ...rotated,
+      });
+      setVaultBundle(updated);
+      showToast('Master password rotated without re-encrypting credentials.', 'success');
+    },
+    [showToast, user, vaultBundle]
+  );
+
+  const rotateRecoveryKey = useCallback(
+    async (newPhrase: string) => {
+      if (!user || !vaultBundle || !dekRef.current) throw new Error('Vault is locked.');
+      const newEnv = await wrapDekWithRecoveryPhrase(
+        dekRef.current,
+        vaultBundle.vaultId,
+        newPhrase
+      );
+      const updated = await updateRemoteRecoveryWrap({
+        userId: user.id,
+        bundle: vaultBundle,
+        newRecoveryEnvelope: newEnv,
+        verified: true,
+      });
+      setVaultBundle(updated);
+      setRecoveryVerified(true);
+      showToast('New 24-word recovery key active.', 'success');
+    },
+    [showToast, user, vaultBundle]
+  );
+
+  const toggleBiometrics = useCallback(
+    async (enabled: boolean) => {
+      if (!user || !vaultBundle) return;
+      if (enabled) {
+        await setupBiometricUnlock();
+      } else {
+        const alias = `${KEYSTORE_ALIAS_PREFIX}${vaultBundle.vaultId}`;
+        await deleteLocalDeviceWrap(user.id);
+        await adapter.deleteDeviceKey(alias).catch(() => undefined);
+        setHasLocalBiometricWrap(false);
+        updatePreferences({ biometricEnabled: false });
+        showToast('Biometric unlock disabled. Device key deleted.', 'info');
+      }
+    },
+    [adapter, setupBiometricUnlock, showToast, updatePreferences, user, vaultBundle]
+  );
+
+  const copySensitive = useCallback(
+    async (text: string, label: string, overrideSeconds?: number) => {
+      const clearSec = overrideSeconds ?? preferences.clipboardClearSeconds;
+      await adapter.copySensitiveText(text, clearSec);
+      showToast(
+        clearSec > 0 ? `${label} copied (clears in ${clearSec}s).` : `${label} copied.`,
+        'success'
+      );
+    },
+    [adapter, preferences.clipboardClearSeconds, showToast]
+  );
+
+  const syncNow = useCallback(async () => {
+    if (!user || !vaultBundle || !subKeysRef.current) return;
+    setSyncing(true);
+    try {
+      const res = await synchronizeVault(user.id, vaultBundle.vaultId);
+      await decryptAndLoadVault(vaultBundle, res.credentials, res.categories, subKeysRef.current);
+      updatePreferences({ lastSyncAt: res.syncedAt });
+      showToast(
+        online
+          ? `Synced (${res.pushed} up, ${res.pulled} down).`
+          : 'Offline mode — showing encrypted local cache.',
+        'success'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Sync failed.', 'error');
+    } finally {
+      setSyncing(false);
+    }
+  }, [decryptAndLoadVault, online, showToast, updatePreferences, user, vaultBundle]);
+
+  const refreshDevices = useCallback(async () => {
+    if (!vaultBundle) return;
+    const devs = await listTrustedDevices(vaultBundle.vaultId);
+    setTrustedDevices(devs);
+  }, [vaultBundle]);
+
+  const revokeDevice = useCallback(
+    async (deviceId: string) => {
+      if (!user) return;
+      await revokeTrustedDevice(user.id, deviceId);
+      await refreshDevices();
+      showToast('Device revoked. Previously cached offline data cannot be erased remotely.', 'info');
+    },
+    [refreshDevices, showToast, user]
+  );
+
+  const exportDekForPairing = useCallback((): Uint8Array | null => {
+    if (!dekRef.current) return null;
+    return new Uint8Array(dekRef.current);
+  }, []);
+
+  const deleteAccountPermanently = useCallback(
+    async (accountPassword: string) => {
+      if (!user?.email) throw new Error('Account email missing.');
+      await reauthenticateWithPassword(user.email, accountPassword);
+      if (vaultBundle) {
+        await adapter.deleteDeviceKey(`${KEYSTORE_ALIAS_PREFIX}${vaultBundle.vaultId}`).catch(() => undefined);
+      }
+      await requestRemoteAccountDeletion();
+      await wipeAllLocalEncryptedCache();
+      await adapter.clearClipboard().catch(() => undefined);
+      localStorage.removeItem('loxvlt_prefs_v1');
+      wipeEphemeralMemory();
+      await signOutAccount();
+      setUser(null);
+      setVaultBundle(null);
+      setTrustedDevices([]);
+      setStage('welcome');
+      showToast('Account and encrypted cloud vault deleted.', 'success');
+    },
+    [adapter, showToast, user, vaultBundle, wipeEphemeralMemory]
+  );
+
+  const value: LoxvltContextValue = {
+    stage,
+    setStage,
+    route,
+    navigate,
+    user,
+    pendingEmail,
+    vaultBundle,
+    recoveryVerified,
+    biometricStatus,
+    hasLocalBiometricWrap,
+    preferences,
+    updatePreferences,
+    credentials,
+    categories,
+    vaultMeta,
+    trustedDevices,
+    syncing,
+    online,
+    lastError,
+    clearError,
+    toast,
+    showToast,
+    handleSignUp,
+    handleSignIn,
+    handleResendVerification,
+    handleSignOut,
+    pendingRecoveryPhrase,
+    completeMasterPasswordStep,
+    completeRecoverySetup,
+    setupBiometricUnlock,
+    skipBiometricSetup,
+    unlockWithMasterPassword,
+    unlockWithRecoveryPhrase,
+    unlockWithBiometrics,
+    lockVault,
+    saveCredential,
+    deleteCredential,
+    toggleFavourite,
+    markCredentialAccessed,
+    saveCategory,
+    deleteCustomCategory,
+    saveFavoritePhrase,
+    changeMasterPassword,
+    rotateRecoveryKey,
+    toggleBiometrics,
+    copySensitive,
+    syncNow,
+    refreshDevices,
+    revokeDevice,
+    exportDekForPairing,
+    deleteAccountPermanently,
+  };
+
+  return <LoxvltContext.Provider value={value}>{children}</LoxvltContext.Provider>;
+};
+
+export function useLoxvlt(): LoxvltContextValue {
+  const ctx = useContext(LoxvltContext);
+  if (!ctx) throw new Error('useLoxvlt must be used within LoxvltProvider.');
+  return ctx;
+}

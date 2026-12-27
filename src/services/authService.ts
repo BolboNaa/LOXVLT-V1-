@@ -1,0 +1,89 @@
+import type { Session, User } from '@supabase/supabase-js';
+import { getSupabase, isSupabaseConfigured } from './supabase';
+
+export interface AuthResult {
+  user: User | null;
+  session: Session | null;
+  needsEmailVerification: boolean;
+}
+
+export async function signUpAccount(
+  email: string,
+  password: string,
+  displayName: string
+): Promise<AuthResult> {
+  const sb = getSupabase();
+  const { data, error } = await sb.auth.signUp({
+    email: email.trim(),
+    password,
+    options: {
+      data: { display_name: displayName.trim() },
+      emailRedirectTo: window.location.origin,
+    },
+  });
+  if (error) throw new Error(error.message);
+  return {
+    user: data.user,
+    session: data.session,
+    needsEmailVerification: Boolean(data.user && !data.session),
+  };
+}
+
+export async function signInAccount(email: string, password: string): Promise<AuthResult> {
+  const sb = getSupabase();
+  const { data, error } = await sb.auth.signInWithPassword({
+    email: email.trim(),
+    password,
+  });
+  if (error) throw new Error(error.message);
+  return {
+    user: data.user,
+    session: data.session,
+    needsEmailVerification: false,
+  };
+}
+
+export async function resendVerificationEmail(email: string): Promise<void> {
+  const sb = getSupabase();
+  const { error } = await sb.auth.resend({
+    type: 'signup',
+    email: email.trim(),
+  });
+  if (error) throw new Error(error.message);
+}
+
+export async function signOutAccount(): Promise<void> {
+  if (!isSupabaseConfigured) return;
+  const sb = getSupabase();
+  await sb.auth.signOut({ scope: 'local' });
+}
+
+export async function getCurrentSession(): Promise<Session | null> {
+  if (!isSupabaseConfigured) return null;
+  const sb = getSupabase();
+  const { data, error } = await sb.auth.getSession();
+  if (error) return null;
+  return data.session;
+}
+
+/**
+ * Re-authenticate the current user before high-risk actions (e.g. account deletion).
+ */
+export async function reauthenticateWithPassword(email: string, password: string): Promise<void> {
+  const sb = getSupabase();
+  const { error } = await sb.auth.signInWithPassword({
+    email: email.trim(),
+    password,
+  });
+  if (error) {
+    throw new Error('Account password verification failed.');
+  }
+}
+
+export async function sendPasswordReset(email: string): Promise<void> {
+  const sb = getSupabase();
+  const { error } = await sb.auth.resetPasswordForEmail(email.trim(), {
+    redirectTo: window.location.origin,
+  });
+  if (error) throw new Error(error.message);
+}

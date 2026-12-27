@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LOXVLT Privacy Policy</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #090c14; color: #f8fafc; margin: 0; padding: 32px 20px; line-height: 1.65; }
+    main { max-width: 720px; margin: 0 auto; background: #121829; border: 1px solid rgba(148,163,184,0.18); border-radius: 18px; padding: 28px; }
+    h1, h2 { color: #22d3ee; }
+    a { color: #38bdf8; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>LOXVLT Privacy Policy</h1>
+    <p>Effective Date: December 27, 2026 · Founder & Developer: <strong>Biplab Ghosh</strong> (<a href="mailto:biplabghosh.97@gmail.com">biplabghosh.97@gmail.com</a>)</p>
+    <h2>Zero-Knowledge Commitment</h2>
+    <p>LOXVLT encrypts all credentials, usernames, user IDs, website URLs, notes, category names, and generator favorite phrases locally on your device using AES-256-GCM before any cloud synchronization. Your Master Password and 24-word BIP-39 Recovery Phrase are never transmitted to or stored on our servers.</p>
+    <h2>Data We Store</h2>
+    <ul>
+      <li><strong>Account metadata:</strong> Email address, display name, and authentication tokens managed via Supabase Auth.</li>
+      <li><strong>Encrypted vault blobs:</strong> Opaque AES-256-GCM ciphertext, IVs, Argon2id salt/parameters, and wrapped key envelopes.</li>
+      <li><strong>Device metadata:</strong> Device display name, platform, public pairing key, and sync timestamps.</li>
+    </ul>
+    <h2>Optional Breach Checking</h2>
+    <p>If you explicitly run a breach check, LOXVLT uses the Have I Been Pwned k-anonymity range API. Only the first 5 characters of the SHA-1 hash are sent — your actual password is never transmitted.</p>
+    <h2>No Tracking or Ads</h2>
+    <p>LOXVLT contains no advertising SDKs, behavioral trackers, or third-party analytics accessing your vault.</p>
+    <h2>Deletion & Control</h2>
+    <p>You may export an encrypted backup or permanently delete your account at any time in <strong>Settings</strong> or via <a href="/account-deletion.html">account deletion instructions</a>.</p>
+  </main>
+</body>
+</html>
