@@ -21,7 +21,7 @@ import {
   randomBytes,
   utf8ToBytes,
 } from './cryptoEngine';
-import { deriveMasterKek, deriveMasterKekForNewVault, generateKdfSalt, getRecommendedArgon2Params } from './masterPassword';
+import { deriveMasterKek, deriveMasterKekForNewVault, generateKdfSalt } from './masterPassword';
 import { wrapDekWithRecoveryPhrase } from './recoveryManager';
 import { zeroBytes } from './secureMemory';
 
@@ -118,14 +118,13 @@ export async function initializeVaultKeyBundle(
   onProgress?: (label: string) => void
 ): Promise<{ bundle: VaultKeyBundle; dek: Uint8Array }> {
   const vaultId = existingVaultId ?? generateUuid();
-  const preferredParams = params ?? getRecommendedArgon2Params();
   const kdfSalt = generateKdfSalt();
   const keyVersion = 1;
   const dek = generateVaultDek();
 
   try {
     const [{ kekBytes, usedParams }, wrappedDekByRecovery] = await Promise.all([
-      deriveMasterKekForNewVault(masterPassword, kdfSalt, preferredParams, onProgress),
+      deriveMasterKekForNewVault(masterPassword, kdfSalt, params, onProgress),
       wrapDekWithRecoveryPhrase(dek, vaultId, recoveryPhrase),
     ]);
     let wrappedDekByMaster: MasterKeyEnvelope;
@@ -173,13 +172,12 @@ export async function rotateMasterPasswordWrap(
   newParams: Argon2Params;
   newEnvelope: MasterKeyEnvelope;
 }> {
-  const preferredParams = params ?? getRecommendedArgon2Params();
   const newSalt = generateKdfSalt();
   const newKeyVersion = currentKeyVersion + 1;
   const { kekBytes, usedParams } = await deriveMasterKekForNewVault(
     newMasterPassword,
     newSalt,
-    preferredParams
+    params
   );
   try {
     const kek = await importAesGcmKey(kekBytes, false);

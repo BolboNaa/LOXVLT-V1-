@@ -296,7 +296,7 @@ export async function deriveMasterKekForNewVault(
     if (typeof Worker !== 'undefined') {
       for (const candidate of workerCandidates) {
         try {
-          onProgress?.(`1/3 Deriving key (${Math.round(candidate.memoryKiB / 1024)}MB)…`);
+          onProgress?.(`Deriving key (${Math.round(candidate.memoryKiB / 1024)}MB)…`);
           const kekBytes = await runArgon2InWorker(masterPassword, salt, candidate);
           return { kekBytes, usedParams: candidate };
         } catch {
@@ -311,7 +311,7 @@ export async function deriveMasterKekForNewVault(
         ? { ...CONSTRAINED_ARGON2_PARAMS }
         : startParams;
 
-    onProgress?.('1/3 Deriving key (JS)…');
+    onProgress?.(`Deriving key (JS ${Math.round(fallbackParams.memoryKiB / 1024)}MB)…`);
     const kekBytes = await runArgon2PureJsAsync(masterPassword, salt, fallbackParams);
     return { kekBytes, usedParams: fallbackParams };
   } finally {
