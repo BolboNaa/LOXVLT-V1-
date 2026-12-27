@@ -221,7 +221,7 @@ export const Settings: React.FC = () => {
           </button>
 
           <a
-            href="/privacy-policy.html"
+            href="./privacy-policy.html"
             target="_blank"
             rel="noopener noreferrer"
             className="w-full px-4 py-3.5 flex items-center justify-between hover:bg-[var(--bg-card-hover)]"
@@ -234,7 +234,7 @@ export const Settings: React.FC = () => {
           </a>
 
           <a
-            href="/terms.html"
+            href="./terms.html"
             target="_blank"
             rel="noopener noreferrer"
             className="w-full px-4 py-3.5 flex items-center justify-between hover:bg-[var(--bg-card-hover)]"
