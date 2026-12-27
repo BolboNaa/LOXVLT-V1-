@@ -16,7 +16,6 @@ import {
 import {
   checkPasswordBreachKAnonymity,
   computeSecurityAudit,
-  generateRecoveryPhrase,
 } from '../security';
 import { useLoxvlt } from '../store/useLoxvltStore';
 import { ScoreRing, SheetModal, Toggle } from '../components/common/UiPrimitives';
@@ -28,6 +27,7 @@ export const Security: React.FC = () => {
     credentials,
     preferences,
     updatePreferences,
+    recoveryConfigured,
     recoveryVerified,
     biometricStatus,
     toggleBiometrics,
@@ -48,7 +48,6 @@ export const Security: React.FC = () => {
   const [pwdErr, setPwdErr] = useState<string | null>(null);
 
   const [rotateRecOpen, setRotateRecOpen] = useState(false);
-  const [newRecPhrase, setNewRecPhrase] = useState('');
 
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [pairingOpen, setPairingOpen] = useState(false);
@@ -212,17 +211,16 @@ export const Security: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => {
-            setNewRecPhrase(generateRecoveryPhrase());
-            setRotateRecOpen(true);
-          }}
+          onClick={() => setRotateRecOpen(true)}
           className="lox-card w-full px-4 py-3.5 flex items-center justify-between cursor-pointer hover:bg-[var(--bg-card-hover)]"
         >
           <div className="flex items-center gap-3">
             <ShieldCheck className="w-5 h-5 text-violet-400" />
             <div className="text-left">
               <div className="text-sm font-semibold">Recovery Key</div>
-              <div className="text-[11px] text-[var(--text-muted)]">24-word BIP-39 phrase</div>
+              <div className="text-[11px] text-[var(--text-muted)]">
+                LV1 Recovery Code or 24-word phrase
+              </div>
             </div>
           </div>
           <span
@@ -232,7 +230,7 @@ export const Security: React.FC = () => {
                 : 'bg-amber-500/15 border-amber-400/35 text-amber-300'
             }`}
           >
-            {recoveryVerified ? 'Verified' : 'Verify Now'}
+            {recoveryVerified ? 'Active' : recoveryConfigured ? 'Verify Now' : 'Not Set Up'}
           </span>
         </button>
 
@@ -417,19 +415,24 @@ export const Security: React.FC = () => {
         </form>
       </SheetModal>
 
-      {/* Rotate Recovery Key Modal */}
+      {/* Set Up / Rotate Recovery Key Modal */}
       <SheetModal
         open={rotateRecOpen}
         onClose={() => setRotateRecOpen(false)}
-        title="Rotate 24-Word Recovery Key"
-        subtitle="Replaces your recovery wrap envelope immediately"
+        title={recoveryConfigured ? 'Rotate Recovery Key' : 'Set Up Recovery Key'}
+        subtitle={
+          recoveryConfigured
+            ? 'Replaces your recovery wrap envelope immediately'
+            : 'Create an offline backup key in case you forget your Master Password'
+        }
       >
-        {newRecPhrase && (
+        {rotateRecOpen && (
           <RecoverySetup
-            phrase={newRecPhrase}
-            submitLabel="Verify & Replace Recovery Key"
-            onVerified={async () => {
-              await rotateRecoveryKey(newRecPhrase);
+            submitLabel={
+              recoveryConfigured ? 'Save & Replace Recovery Key' : 'Save & Activate Recovery Key'
+            }
+            onVerified={async (secret, onProgress) => {
+              await rotateRecoveryKey(secret, onProgress);
               setRotateRecOpen(false);
             }}
           />

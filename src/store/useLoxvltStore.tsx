@@ -14,14 +14,14 @@ import {
   encryptCategoryRecord,
   encryptCredentialRecord,
   encryptVaultMeta,
-  generateRecoveryPhrase,
   generateUuid,
   initializeVaultKeyBundle,
+  isRecoveryEnvelopeConfigured,
   rotateMasterPasswordWrap,
   unwrapDekWithMasterPassword,
-  unwrapDekWithRecoveryPhrase,
+  unwrapDekWithRecoveryKey,
   utf8ToBytes,
-  wrapDekWithRecoveryPhrase,
+  wrapDekWithRecoveryKey,
   zeroBytes,
   type CategoryRecord,
   type CredentialPayload,
@@ -96,6 +96,7 @@ interface LoxvltContextValue {
   user: User | null;
   pendingEmail: string;
   vaultBundle: VaultKeyBundle | null;
+  recoveryConfigured: boolean;
   recoveryVerified: boolean;
   biometricStatus: BiometricStatus;
   hasLocalBiometricWrap: boolean;
@@ -125,8 +126,14 @@ interface LoxvltContextValue {
   completeRecoverySetup: (verified: boolean, onProgress?: (label: string) => void) => Promise<void>;
   setupBiometricUnlock: () => Promise<boolean>;
   skipBiometricSetup: () => void;
-  unlockWithMasterPassword: (masterPassword: string) => Promise<void>;
-  unlockWithRecoveryPhrase: (phrase: string) => Promise<void>;
+  unlockWithMasterPassword: (
+    masterPassword: string,
+    onProgress?: (label: string) => void
+  ) => Promise<void>;
+  unlockWithRecoveryPhrase: (
+    secret: string,
+    onProgress?: (label: string) => void
+  ) => Promise<void>;
   unlockWithBiometrics: () => Promise<boolean>;
   lockVault: () => void;
   // Vault CRUD
@@ -144,7 +151,10 @@ interface LoxvltContextValue {
   saveFavoritePhrase: (phrase: string) => Promise<void>;
   // Security ops
   changeMasterPassword: (currentPassword: string, newPassword: string) => Promise<void>;
-  rotateRecoveryKey: (newPhrase: string) => Promise<void>;
+  rotateRecoveryKey: (
+    newSecret: string,
+    onProgress?: (label: string) => void
+  ) => Promise<void>;
   toggleBiometrics: (enabled: boolean) => Promise<void>;
   copySensitive: (text: string, label: string, overrideSeconds?: number) => Promise<void>;
   syncNow: () => Promise<void>;
@@ -367,17 +377,20 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const loadAccountState = useCallback(async (authUser: User) => {
     setUser(authUser);
     setLastError(null);
-    const wrap = await getLocalDeviceWrap(authUser.id);
+    const wrap = await getLocalDeviceWrap(authUser.id).catch(() => null);
     setHasLocalBiometricWrap(Boolean(wrap));
 
     try {
       const { bundle, recoveryVerifiedAt } = await fetchRemoteVaultBundle(authUser.id);
       if (!bundle) {
         setVaultBundle(null);
+        setRecoveryVerified(false);
         setStage('onboarding-master');
       } else {
         setVaultBundle(bundle);
-        setRecoveryVerified(Boolean(recoveryVerifiedAt));
+        setRecoveryVerified(
+          Boolean(recoveryVerifiedAt) && isRecoveryEnvelopeConfigured(bundle.wrappedDekByRecovery)
+        );
         setStage('locked');
       }
     } catch (err) {
@@ -469,15 +482,10 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (masterPassword: string, onProgress?: (label: string) => void): Promise<void> => {
       if (!user) throw new Error('Account session missing. Please sign in again.');
 
-      // Generate an unstored placeholder recovery phrase purely to satisfy the DB NOT NULL
-      // constraint with zero backdoor. recovery_verified_at stays NULL so Security shows
-      // "Verify Now" until the user creates & saves their real 24-word phrase in Security.
-      const throwawayPhrase = generateRecoveryPhrase();
-
       onProgress?.('Deriving key…');
       const { bundle, dek } = await initializeVaultKeyBundle(
         masterPassword,
-        throwawayPhrase,
+        undefined,
         undefined,
         undefined,
         onProgress
@@ -524,7 +532,7 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } else {
         setStage('unlocked');
         setRoute('home');
-        showToast('Vault ready! You can set up your 24-word Recovery Key anytime in Security.', 'success');
+        showToast('Vault ready! Set up a Recovery Key anytime in Security.', 'success');
       }
     },
     [biometricStatus, preferences.deviceId, showToast, updatePreferences, user]
@@ -644,8 +652,8 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       subKeysRef.current = subKeys;
 
       const [cachedCreds, cachedCats] = await Promise.all([
-        getAllEncryptedCredentials(bundle.vaultId),
-        getAllEncryptedCategories(bundle.vaultId),
+        getAllEncryptedCredentials(bundle.vaultId).catch(() => []),
+        getAllEncryptedCategories(bundle.vaultId).catch(() => []),
       ]);
       await decryptAndLoadVault(bundle, cachedCreds, cachedCats, subKeys);
 
@@ -676,17 +684,20 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const unlockWithMasterPassword = useCallback(
-    async (masterPassword: string) => {
+    async (masterPassword: string, onProgress?: (label: string) => void) => {
       if (!user || !vaultBundle) {
         throw new Error('Vault metadata not loaded. Check connection and try again.');
       }
+      onProgress?.('Deriving key…');
       const dek = await unwrapDekWithMasterPassword(
         vaultBundle.wrappedDekByMaster,
         vaultBundle.vaultId,
         masterPassword,
         vaultBundle.kdfSalt,
-        vaultBundle.kdfParameters
+        vaultBundle.kdfParameters,
+        onProgress
       );
+      onProgress?.('Unlocking vault…');
       await finishUnlockWithDek(user, vaultBundle, dek);
       showToast('Vault unlocked.', 'success');
     },
@@ -694,15 +705,17 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const unlockWithRecoveryPhrase = useCallback(
-    async (phrase: string) => {
+    async (secret: string, onProgress?: (label: string) => void) => {
       if (!user || !vaultBundle) {
         throw new Error('Vault metadata not loaded.');
       }
-      const dek = await unwrapDekWithRecoveryPhrase(
+      onProgress?.('Verifying recovery key…');
+      const dek = await unwrapDekWithRecoveryKey(
         vaultBundle.wrappedDekByRecovery,
         vaultBundle.vaultId,
-        phrase
+        secret
       );
+      onProgress?.('Restoring vault…');
       await finishUnlockWithDek(user, vaultBundle, dek);
       showToast('Vault restored with recovery key. Consider updating your master password.', 'success');
     },
@@ -711,7 +724,7 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const unlockWithBiometrics = useCallback(async (): Promise<boolean> => {
     if (!user || !vaultBundle) return false;
-    const wrap = await getLocalDeviceWrap(user.id);
+    const wrap = await getLocalDeviceWrap(user.id).catch(() => null);
     if (!wrap) return false;
 
     const res = await adapter.unwrapDekWithKeystore({
@@ -725,7 +738,7 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
 
     if (res.invalidated) {
-      await deleteLocalDeviceWrap(user.id);
+      await deleteLocalDeviceWrap(user.id).catch(() => undefined);
       await adapter.deleteDeviceKey(wrap.alias).catch(() => undefined);
       setHasLocalBiometricWrap(false);
       updatePreferences({ biometricEnabled: false });
@@ -787,7 +800,12 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       };
 
       const enc = await encryptCredentialRecord(record, subKeysRef.current);
-      const { synced } = await saveAndQueueRecord(user.id, 'encrypted_credentials', enc);
+      const { synced, cachedLocally } = await saveAndQueueRecord(user.id, 'encrypted_credentials', enc);
+      if (!synced && !cachedLocally) {
+        throw new Error(
+          'Could not save encrypted credential to cloud or local storage. Check your internet connection and retry.'
+        );
+      }
       setCredentials((prev) => {
         const filtered = prev.filter((r) => r.id !== record.id);
         return [record, ...filtered].sort(
@@ -972,13 +990,15 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const rotateRecoveryKey = useCallback(
-    async (newPhrase: string) => {
+    async (newSecret: string, onProgress?: (label: string) => void) => {
       if (!user || !vaultBundle || !dekRef.current) throw new Error('Vault is locked.');
-      const newEnv = await wrapDekWithRecoveryPhrase(
+      onProgress?.('Wrapping vault key…');
+      const newEnv = await wrapDekWithRecoveryKey(
         dekRef.current,
         vaultBundle.vaultId,
-        newPhrase
+        newSecret
       );
+      onProgress?.('Saving recovery envelope…');
       const updated = await updateRemoteRecoveryWrap({
         userId: user.id,
         bundle: vaultBundle,
@@ -987,7 +1007,12 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       setVaultBundle(updated);
       setRecoveryVerified(true);
-      showToast('New 24-word recovery key active.', 'success');
+      showToast(
+        newEnv.format === 'bip39'
+          ? 'New 24-word recovery phrase active.'
+          : 'New LV1 Recovery Code active.',
+        'success'
+      );
     },
     [showToast, user, vaultBundle]
   );
@@ -999,7 +1024,7 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         await setupBiometricUnlock();
       } else {
         const alias = `${KEYSTORE_ALIAS_PREFIX}${vaultBundle.vaultId}`;
-        await deleteLocalDeviceWrap(user.id);
+        await deleteLocalDeviceWrap(user.id).catch(() => undefined);
         await adapter.deleteDeviceKey(alias).catch(() => undefined);
         setHasLocalBiometricWrap(false);
         updatePreferences({ biometricEnabled: false });
@@ -1070,7 +1095,7 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         await adapter.deleteDeviceKey(`${KEYSTORE_ALIAS_PREFIX}${vaultBundle.vaultId}`).catch(() => undefined);
       }
       await requestRemoteAccountDeletion();
-      await wipeAllLocalEncryptedCache();
+      await wipeAllLocalEncryptedCache().catch(() => undefined);
       await adapter.clearClipboard().catch(() => undefined);
       localStorage.removeItem('loxvlt_prefs_v1');
       wipeEphemeralMemory();
@@ -1084,6 +1109,8 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [adapter, showToast, user, vaultBundle, wipeEphemeralMemory]
   );
 
+  const recoveryConfigured = isRecoveryEnvelopeConfigured(vaultBundle?.wrappedDekByRecovery);
+
   const value: LoxvltContextValue = {
     stage,
     setStage,
@@ -1092,6 +1119,7 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     user,
     pendingEmail,
     vaultBundle,
+    recoveryConfigured,
     recoveryVerified,
     biometricStatus,
     hasLocalBiometricWrap,

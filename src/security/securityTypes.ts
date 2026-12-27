@@ -52,6 +52,8 @@ export interface MasterKeyEnvelope extends CipherEnvelope {
 
 export interface RecoveryKeyEnvelope extends CipherEnvelope {
   salt: string; // base64url 32-byte HKDF salt
+  status?: 'configured' | 'unconfigured';
+  format?: 'code' | 'bip39';
 }
 
 export interface DeviceKeyEnvelope extends CipherEnvelope {

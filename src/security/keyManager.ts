@@ -22,7 +22,10 @@ import {
   utf8ToBytes,
 } from './cryptoEngine';
 import { deriveMasterKek, deriveMasterKekForNewVault, generateKdfSalt } from './masterPassword';
-import { wrapDekWithRecoveryPhrase } from './recoveryManager';
+import {
+  createUnconfiguredRecoveryEnvelope,
+  wrapDekWithRecoveryKey,
+} from './recoveryManager';
 import { zeroBytes } from './secureMemory';
 
 const SUBKEY_SALT = utf8ToBytes('loxvlt-subkey-hkdf-v1');
@@ -71,9 +74,10 @@ export async function wrapDekWithMasterPassword(
   masterPassword: string,
   kdfSalt: string,
   kdfParameters: Argon2Params,
-  keyVersion: number
+  keyVersion: number,
+  onProgress?: (label: string) => void
 ): Promise<MasterKeyEnvelope> {
-  const kekBytes = await deriveMasterKek(masterPassword, kdfSalt, kdfParameters);
+  const kekBytes = await deriveMasterKek(masterPassword, kdfSalt, kdfParameters, onProgress);
   try {
     const kek = await importAesGcmKey(kekBytes, false);
     const aad = buildKeyWrapAad(vaultId, 'master', keyVersion);
@@ -89,10 +93,12 @@ export async function unwrapDekWithMasterPassword(
   vaultId: string,
   masterPassword: string,
   kdfSalt: string,
-  kdfParameters: Argon2Params
+  kdfParameters: Argon2Params,
+  onProgress?: (label: string) => void
 ): Promise<Uint8Array> {
-  const kekBytes = await deriveMasterKek(masterPassword, kdfSalt, kdfParameters);
+  const kekBytes = await deriveMasterKek(masterPassword, kdfSalt, kdfParameters, onProgress);
   try {
+    onProgress?.('Decrypting vault key…');
     const kek = await importAesGcmKey(kekBytes, false);
     const aad = buildKeyWrapAad(vaultId, 'master', envelope.kv);
     const dek = await aesGcmDecrypt(kek, envelope, aad);
@@ -107,12 +113,13 @@ export async function unwrapDekWithMasterPassword(
 }
 
 /**
- * Initialize a brand-new zero-knowledge vault with independent master & recovery wraps.
- * Caller receives the raw DEK strictly for immediate session unlock and MUST zero it on lock.
+ * Initialize a brand-new zero-knowledge vault.
+ * When `recoverySecret` is omitted, stores an explicit unconfigured recovery envelope
+ * (no throwaway 24-word phrase) so the user can configure recovery anytime in Security.
  */
 export async function initializeVaultKeyBundle(
   masterPassword: string,
-  recoveryPhrase: string,
+  recoverySecret?: string,
   params?: Argon2Params,
   existingVaultId?: string,
   onProgress?: (label: string) => void
@@ -139,7 +146,10 @@ export async function initializeVaultKeyBundle(
     } finally {
       zeroBytes(kekBytes);
     }
-    const wrappedDekByRecovery = await wrapDekWithRecoveryPhrase(dek, vaultId, recoveryPhrase);
+
+    const wrappedDekByRecovery = recoverySecret?.trim()
+      ? await wrapDekWithRecoveryKey(dek, vaultId, recoverySecret)
+      : createUnconfiguredRecoveryEnvelope();
 
     return {
       bundle: {

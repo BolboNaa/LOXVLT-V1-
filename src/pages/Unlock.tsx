@@ -6,6 +6,7 @@ import { BrandLogo } from '../components/common/BrandLogo';
 export const Unlock: React.FC = () => {
   const {
     user,
+    recoveryConfigured,
     hasLocalBiometricWrap,
     biometricStatus,
     unlockWithMasterPassword,
@@ -17,22 +18,30 @@ export const Unlock: React.FC = () => {
 
   const [mode, setMode] = useState<'master' | 'recovery'>('master');
   const [masterPwd, setMasterPwd] = useState('');
-  const [recoveryPhrase, setRecoveryPhrase] = useState('');
+  const [recoveryInput, setRecoveryInput] = useState('');
   const [showPwd, setShowPwd] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [progressLabel, setProgressLabel] = useState('Unlocking Vault…');
   const [error, setError] = useState<string | null>(null);
 
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setBusy(true);
+    setElapsedSec(0);
+    setProgressLabel(mode === 'master' ? 'Deriving key…' : 'Verifying recovery key…');
+    const started = Date.now();
+    const tick = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - started) / 1000));
+    }, 500);
     try {
       if (mode === 'master') {
-        await unlockWithMasterPassword(masterPwd);
+        await unlockWithMasterPassword(masterPwd, (label) => setProgressLabel(label));
         setMasterPwd('');
       } else {
-        await unlockWithRecoveryPhrase(recoveryPhrase);
-        setRecoveryPhrase('');
+        await unlockWithRecoveryPhrase(recoveryInput, (label) => setProgressLabel(label));
+        setRecoveryInput('');
       }
     } catch (err) {
       setError(
@@ -41,6 +50,7 @@ export const Unlock: React.FC = () => {
           : 'Unable to decrypt vault. Verify your credentials and try again.'
       );
     } finally {
+      window.clearInterval(tick);
       setBusy(false);
     }
   };
@@ -64,7 +74,7 @@ export const Unlock: React.FC = () => {
         <p className="text-xs text-[var(--text-muted)]">{user?.email}</p>
         <h1 className="text-2xl font-extrabold tracking-tight mt-4">Vault Locked</h1>
         <p className="text-xs text-[var(--text-secondary)] mt-1">
-          Decrypt your vault locally using your Master Password, Biometrics, or 24-word Recovery Key
+          Decrypt locally with your Master Password, Biometrics, or Recovery Key
         </p>
       </div>
 
@@ -94,7 +104,7 @@ export const Unlock: React.FC = () => {
             }`}
           >
             <KeyRound className="w-3.5 h-3.5" />
-            Recovery Phrase
+            Recovery Key
           </button>
         </div>
 
@@ -123,6 +133,7 @@ export const Unlock: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowPwd((v) => !v)}
+                  aria-label="Toggle master password visibility"
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] cursor-pointer"
                 >
                   {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -130,24 +141,39 @@ export const Unlock: React.FC = () => {
               </div>
             </div>
           ) : (
-            <div>
+            <div className="space-y-2">
+              {!recoveryConfigured && (
+                <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                  Recovery key has not been set up for this vault yet. Unlock with your Master
+                  Password, then activate one in <strong>Security → Recovery Key</strong>.
+                </div>
+              )}
               <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                24-Word BIP-39 Recovery Phrase (New Phone Restore)
+                LV1 Recovery Code or 24-Word Phrase
               </label>
               <textarea
                 className="lox-input font-mono text-xs min-h-[100px]"
-                placeholder="word1 word2 word3 ... word24"
-                value={recoveryPhrase}
-                onChange={(e) => setRecoveryPhrase(e.target.value)}
+                placeholder="LV1-XXXX-XXXX-XXXX-... or 24-word BIP-39 phrase"
+                value={recoveryInput}
+                onChange={(e) => setRecoveryInput(e.target.value)}
                 autoCapitalize="none"
                 autoCorrect="off"
+                spellCheck={false}
                 required
               />
             </div>
           )}
 
-          <button type="submit" disabled={busy} className="lox-btn-primary w-full py-3.5">
-            {busy ? 'Deriving Argon2id Key…' : mode === 'master' ? 'Unlock Vault' : 'Restore Vault'}
+          <button
+            type="submit"
+            disabled={busy || (mode === 'recovery' && !recoveryConfigured)}
+            className="lox-btn-primary w-full py-3.5"
+          >
+            {busy
+              ? `${progressLabel}${elapsedSec > 0 ? ` (${elapsedSec}s)` : ''}`
+              : mode === 'master'
+                ? 'Unlock Vault'
+                : 'Restore Vault'}
           </button>
 
           {hasLocalBiometricWrap && biometricStatus.available && (

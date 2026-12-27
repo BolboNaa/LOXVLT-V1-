@@ -123,7 +123,7 @@ export const Onboarding: React.FC = () => {
             </h1>
             <p className="text-sm text-[var(--text-secondary)] mt-3 max-w-sm leading-relaxed">
               LOXVLT protects every password, username, and category locally with hardware-backed
-              Android Keystore security and 24-word BIP-39 recovery.
+              Android Keystore security and offline recovery keys.
             </p>
           </div>
 
@@ -132,7 +132,7 @@ export const Onboarding: React.FC = () => {
               {[
                 { icon: Lock, label: 'AES-256-GCM' },
                 { icon: Fingerprint, label: 'Biometric Key' },
-                { icon: KeyRound, label: '24-Word Recovery' },
+                { icon: KeyRound, label: 'Recovery Key' },
               ].map(({ icon: Icon, label }) => (
                 <div key={label} className="lox-card p-3 flex flex-col items-center text-center gap-1.5">
                   <Icon className="w-4 h-4 text-cyan-400" />
@@ -315,7 +315,8 @@ export const Onboarding: React.FC = () => {
             Your Master Password derives a local 256-bit wrapping key via <strong>Argon2id</strong>.
             It is <strong>never</strong> transmitted, logged, or stored in Supabase.
             <div className="mt-2 text-[11px] text-cyan-300">
-              You can set up your 24-word Recovery Key anytime later under <strong>Security → Recovery Key</strong>.
+              You can set up your offline Recovery Key (LV1 code or 24-word phrase) anytime later
+              under <strong>Security → Recovery Key</strong>.
             </div>
           </div>
 
@@ -424,7 +425,7 @@ export const Onboarding: React.FC = () => {
           </div>
           <RecoverySetup
             phrase={pendingRecoveryPhrase}
-            onVerified={(onProgress) => completeRecoverySetup(true, onProgress)}
+            onVerified={(_secret, onProgress) => completeRecoverySetup(true, onProgress)}
             onSkip={(onProgress) => completeRecoverySetup(false, onProgress)}
           />
         </div>

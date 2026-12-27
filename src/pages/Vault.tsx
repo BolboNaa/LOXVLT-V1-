@@ -115,13 +115,25 @@ export const Vault: React.FC = () => {
       {/* Search + Sort */}
       <div className="flex items-center gap-2">
         <div className="relative flex-1">
-          <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
-            className="lox-input pl-10"
+            type="search"
+            aria-label="Search vault"
+            className="lox-input pl-11 pr-9"
             placeholder="Search locally decrypted vault…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
+          {query && (
+            <button
+              type="button"
+              aria-label="Clear search"
+              onClick={() => setQuery('')}
+              className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
+            >
+              ×
+            </button>
+          )}
         </div>
         <select
           aria-label="Sort credentials"

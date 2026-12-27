@@ -19,22 +19,27 @@ import {
   encryptVaultMeta,
   evaluateMasterPassword,
   generateEcdhKeyPair,
+  generateRecoveryCode,
   generateRecoveryPhrase,
   generateSecurePassword,
   generateUuid,
   generateVaultDek,
   importAesGcmKey,
   initializeVaultKeyBundle,
+  isRecoveryEnvelopeConfigured,
   maskPassword,
   parseAndValidatePairingQr,
   rotateMasterPasswordWrap,
   serializePairingQr,
   unwrapDekFromPairingEnvelope,
   unwrapDekWithMasterPassword,
+  unwrapDekWithRecoveryKey,
   unwrapDekWithRecoveryPhrase,
   utf8ToBytes,
+  validateRecoveryCode,
   validateRecoveryPhrase,
   wrapDekForNewDevice,
+  wrapDekWithRecoveryCode,
   zeroBytes,
 } from '../../src/security';
 
@@ -124,6 +129,58 @@ describe('LOXVLT Local Security Engine', () => {
     zeroBytes(dek);
     zeroBytes(dekFromMaster);
     zeroBytes(dekFromRecovery);
+  });
+
+  it('initializes master-password-only vault with honest unconfigured recovery envelope', async () => {
+    const master = 'OnlyMaster!Key#2026';
+    const { bundle, dek } = await initializeVaultKeyBundle(
+      master,
+      undefined,
+      CONSTRAINED_ARGON2_PARAMS
+    );
+
+    expect(bundle.wrappedDekByRecovery.status).toBe('unconfigured');
+    expect(isRecoveryEnvelopeConfigured(bundle.wrappedDekByRecovery)).toBe(false);
+
+    const unlocked = await unwrapDekWithMasterPassword(
+      bundle.wrappedDekByMaster,
+      bundle.vaultId,
+      master,
+      bundle.kdfSalt,
+      bundle.kdfParameters
+    );
+    expect(bytesToBase64Url(unlocked)).toBe(bytesToBase64Url(dek));
+
+    await expect(
+      unwrapDekWithRecoveryKey(bundle.wrappedDekByRecovery, bundle.vaultId, 'LV1-AAAA-BBBB')
+    ).rejects.toThrow(/not been set up/i);
+
+    zeroBytes(dek);
+    zeroBytes(unlocked);
+  });
+
+  it('wraps and unwraps Vault DEK using checksummed LV1 Recovery Code', async () => {
+    const code = await generateRecoveryCode();
+    expect(code.startsWith('LV1-')).toBe(true);
+    expect(await validateRecoveryCode(code)).toBe(true);
+    expect(await validateRecoveryCode(code.slice(0, -1) + (code.endsWith('A') ? 'B' : 'A'))).toBe(false);
+
+    const dek = generateVaultDek();
+    const vaultId = generateUuid();
+    const env = await wrapDekWithRecoveryCode(dek, vaultId, code);
+    expect(isRecoveryEnvelopeConfigured(env)).toBe(true);
+    expect(env.format).toBe('code');
+
+    // Accepts lowercase / stripped formatting too
+    const recovered = await unwrapDekWithRecoveryKey(env, vaultId, code.toLowerCase().replace(/-/g, ' '));
+    expect(bytesToBase64Url(recovered)).toBe(bytesToBase64Url(dek));
+
+    // Wrong valid-checksum code must fail AES-GCM decryption
+    const otherCode = await generateRecoveryCode();
+    await expect(unwrapDekWithRecoveryKey(env, vaultId, otherCode)).rejects.toThrow();
+
+    zeroBytes(dek);
+    zeroBytes(recovered);
   });
 
   it('rotates master password WITHOUT re-encrypting stored credentials', async () => {

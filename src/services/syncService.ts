@@ -1,6 +1,10 @@
 /**
  * Zero-knowledge cloud synchronization service for Supabase PostgreSQL.
  * Pushes and pulls ONLY encrypted records, IVs, key envelopes, and sync metadata.
+ *
+ * Every IndexedDB operation is fail-soft so blocked browser storage (common in
+ * mobile Custom Tabs / private mode) never freezes vault setup, unlock, or saves.
+ * Every remote write/read is bounded by a network timeout so spinners never hang.
  */
 import type {
   Argon2Params,
@@ -24,6 +28,24 @@ import {
   removePendingSyncMutation,
   saveVaultBundleCache,
 } from './localCache';
+
+const NET_TIMEOUT_MS = 15000;
+
+function withNetTimeout<T>(promise: PromiseLike<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = globalThis.setTimeout(() => reject(new Error(message)), ms);
+    Promise.resolve(promise).then(
+      (value) => {
+        globalThis.clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        globalThis.clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
 
 interface RemoteVaultRow {
   id: string;
@@ -85,24 +107,34 @@ export async function fetchRemoteVaultBundle(userId: string): Promise<{
   recoveryVerifiedAt: string | null;
 }> {
   if (!isSupabaseConfigured) {
-    return { bundle: await getVaultBundleCache(userId), recoveryVerifiedAt: null };
+    return {
+      bundle: await getVaultBundleCache(userId).catch(() => null),
+      recoveryVerifiedAt: null,
+    };
   }
   const sb = getSupabase();
-  const { data, error } = await sb
-    .from('vaults')
-    .select('*')
-    .eq('user_id', userId)
-    .maybeSingle();
-
-  if (error) {
-    const cached = await getVaultBundleCache(userId);
+  let result: { data: unknown; error: { message: string } | null };
+  try {
+    result = await withNetTimeout(
+      sb.from('vaults').select('*').eq('user_id', userId).maybeSingle(),
+      NET_TIMEOUT_MS,
+      'Loading vault metadata timed out. Check your connection and retry.'
+    );
+  } catch (err) {
+    const cached = await getVaultBundleCache(userId).catch(() => null);
     if (cached) return { bundle: cached, recoveryVerifiedAt: null };
-    throw new Error(`Failed to fetch vault metadata: ${error.message}`);
+    throw err;
   }
-  if (!data) return { bundle: null, recoveryVerifiedAt: null };
-  const row = data as RemoteVaultRow;
+
+  if (result.error) {
+    const cached = await getVaultBundleCache(userId).catch(() => null);
+    if (cached) return { bundle: cached, recoveryVerifiedAt: null };
+    throw new Error(`Failed to fetch vault metadata: ${result.error.message}`);
+  }
+  if (!result.data) return { bundle: null, recoveryVerifiedAt: null };
+  const row = result.data as RemoteVaultRow;
   const bundle = toBundle(row);
-  await saveVaultBundleCache(userId, bundle);
+  await saveVaultBundleCache(userId, bundle).catch(() => undefined);
   return { bundle, recoveryVerifiedAt: row.recovery_verified_at };
 }
 
@@ -116,30 +148,29 @@ export async function createRemoteVaultBundle(
   if (!isSupabaseConfigured) return;
 
   const now = new Date().toISOString();
+  const hasRecovery =
+    bundle.wrappedDekByRecovery?.status !== 'unconfigured' &&
+    Boolean(bundle.wrappedDekByRecovery?.ct);
   const sb = getSupabase();
-  const insertPromise = sb.from('vaults').insert({
-    id: bundle.vaultId,
-    user_id: userId,
-    encryption_version: bundle.encryptionVersion,
-    key_version: bundle.keyVersion,
-    kdf_algorithm: 'argon2id',
-    kdf_salt: bundle.kdfSalt,
-    kdf_parameters: bundle.kdfParameters,
-    wrapped_dek_by_master: bundle.wrappedDekByMaster,
-    wrapped_dek_by_recovery: bundle.wrappedDekByRecovery,
-    encrypted_vault_meta: bundle.encryptedVaultMeta ?? null,
-    recovery_created_at: now,
-    recovery_verified_at: recoveryVerified ? now : null,
-  });
+  const { error } = await withNetTimeout(
+    sb.from('vaults').insert({
+      id: bundle.vaultId,
+      user_id: userId,
+      encryption_version: bundle.encryptionVersion,
+      key_version: bundle.keyVersion,
+      kdf_algorithm: 'argon2id',
+      kdf_salt: bundle.kdfSalt,
+      kdf_parameters: bundle.kdfParameters,
+      wrapped_dek_by_master: bundle.wrappedDekByMaster,
+      wrapped_dek_by_recovery: bundle.wrappedDekByRecovery,
+      encrypted_vault_meta: bundle.encryptedVaultMeta ?? null,
+      recovery_created_at: hasRecovery ? now : null,
+      recovery_verified_at: hasRecovery && recoveryVerified ? now : null,
+    }),
+    NET_TIMEOUT_MS,
+    'Cloud vault initialization timed out. Check your connection and retry.'
+  );
 
-  const timeoutPromise = new Promise<never>((_resolve, reject) => {
-    window.setTimeout(
-      () => reject(new Error('Cloud vault initialization timed out. Check your connection and retry.')),
-      15000
-    );
-  });
-
-  const { error } = await Promise.race([insertPromise, timeoutPromise]);
   if (error) throw new Error(`Failed to initialize cloud vault: ${error.message}`);
 }
 
@@ -161,26 +192,30 @@ export async function updateRemoteMasterWrap(params: {
   };
   if (isSupabaseConfigured) {
     const sb = getSupabase();
-    const { data, error } = await sb
-      .from('vaults')
-      .update({
-        key_version: params.newKeyVersion,
-        kdf_salt: params.newSalt,
-        kdf_parameters: params.newParams,
-        wrapped_dek_by_master: params.newEnvelope,
-      })
-      .eq('id', params.bundle.vaultId)
-      .eq('user_id', params.userId)
-      .eq('key_version', params.expectedKeyVersion)
-      .select('id')
-      .maybeSingle();
+    const { data, error } = await withNetTimeout(
+      sb
+        .from('vaults')
+        .update({
+          key_version: params.newKeyVersion,
+          kdf_salt: params.newSalt,
+          kdf_parameters: params.newParams,
+          wrapped_dek_by_master: params.newEnvelope,
+        })
+        .eq('id', params.bundle.vaultId)
+        .eq('user_id', params.userId)
+        .eq('key_version', params.expectedKeyVersion)
+        .select('id')
+        .maybeSingle(),
+      NET_TIMEOUT_MS,
+      'Updating master password timed out. Check your connection and retry.'
+    );
 
     if (error) throw new Error(`Failed to update master password envelope: ${error.message}`);
     if (!data) {
       throw new Error('Vault key version conflict detected. Sync and retry master password change.');
     }
   }
-  await saveVaultBundleCache(params.userId, updated);
+  await saveVaultBundleCache(params.userId, updated).catch(() => undefined);
   return updated;
 }
 
@@ -197,18 +232,22 @@ export async function updateRemoteRecoveryWrap(params: {
   };
   if (isSupabaseConfigured) {
     const sb = getSupabase();
-    const { error } = await sb
-      .from('vaults')
-      .update({
-        wrapped_dek_by_recovery: params.newRecoveryEnvelope,
-        recovery_created_at: now,
-        recovery_verified_at: params.verified ? now : null,
-      })
-      .eq('id', params.bundle.vaultId)
-      .eq('user_id', params.userId);
+    const { error } = await withNetTimeout(
+      sb
+        .from('vaults')
+        .update({
+          wrapped_dek_by_recovery: params.newRecoveryEnvelope,
+          recovery_created_at: now,
+          recovery_verified_at: params.verified ? now : null,
+        })
+        .eq('id', params.bundle.vaultId)
+        .eq('user_id', params.userId),
+      NET_TIMEOUT_MS,
+      'Saving recovery key to cloud timed out. Check your connection and retry.'
+    );
     if (error) throw new Error(`Failed to update recovery envelope: ${error.message}`);
   }
-  await saveVaultBundleCache(params.userId, updated);
+  await saveVaultBundleCache(params.userId, updated).catch(() => undefined);
   return updated;
 }
 
@@ -218,31 +257,41 @@ export async function updateRemoteVaultMeta(
   metaEnvelope: CipherEnvelope
 ): Promise<VaultKeyBundle> {
   const updated: VaultKeyBundle = { ...bundle, encryptedVaultMeta: metaEnvelope };
-  await saveVaultBundleCache(userId, updated);
+  await saveVaultBundleCache(userId, updated).catch(() => undefined);
   if (isSupabaseConfigured) {
     const sb = getSupabase();
-    const { error } = await sb
-      .from('vaults')
-      .update({ encrypted_vault_meta: metaEnvelope })
-      .eq('id', bundle.vaultId)
-      .eq('user_id', userId);
+    const { error } = await withNetTimeout(
+      sb
+        .from('vaults')
+        .update({ encrypted_vault_meta: metaEnvelope })
+        .eq('id', bundle.vaultId)
+        .eq('user_id', userId),
+      NET_TIMEOUT_MS,
+      'Syncing encrypted preferences timed out. Check your connection and retry.'
+    );
     if (error) throw new Error(`Failed to sync encrypted vault preferences: ${error.message}`);
   }
   return updated;
 }
 
 /**
- * Persist an encrypted record locally immediately, queue for cloud sync, and push if online.
+ * Persist an encrypted record locally (fail-soft if IndexedDB is blocked),
+ * queue for cloud sync, and push immediately if online.
  */
 export async function saveAndQueueRecord(
   userId: string,
   table: 'encrypted_credentials' | 'encrypted_categories',
   record: EncryptedDbRecord
-): Promise<{ synced: boolean }> {
+): Promise<{ synced: boolean; cachedLocally: boolean }> {
+  let cachedLocally = true;
   if (table === 'encrypted_credentials') {
-    await putEncryptedCredential(record);
+    await putEncryptedCredential(record).catch(() => {
+      cachedLocally = false;
+    });
   } else {
-    await putEncryptedCategory(record);
+    await putEncryptedCategory(record).catch(() => {
+      cachedLocally = false;
+    });
   }
 
   const queueId = `${table}:${record.id}:${record.revision}`;
@@ -251,33 +300,37 @@ export async function saveAndQueueRecord(
     table,
     record,
     queuedAt: new Date().toISOString(),
-  });
+  }).catch(() => undefined);
 
   if (!isSupabaseConfigured || !navigator.onLine) {
-    return { synced: false };
+    return { synced: false, cachedLocally };
   }
 
   try {
     const sb = getSupabase();
-    const { error } = await sb.from(table).upsert(
-      {
-        id: record.id,
-        vault_id: record.vaultId,
-        user_id: userId,
-        ciphertext: record.ciphertext,
-        iv: record.iv,
-        encryption_version: record.encryptionVersion,
-        revision: record.revision,
-        is_deleted: record.isDeleted,
-        client_updated_at: record.clientUpdatedAt,
-      },
-      { onConflict: 'id' }
+    const { error } = await withNetTimeout(
+      sb.from(table).upsert(
+        {
+          id: record.id,
+          vault_id: record.vaultId,
+          user_id: userId,
+          ciphertext: record.ciphertext,
+          iv: record.iv,
+          encryption_version: record.encryptionVersion,
+          revision: record.revision,
+          is_deleted: record.isDeleted,
+          client_updated_at: record.clientUpdatedAt,
+        },
+        { onConflict: 'id' }
+      ),
+      NET_TIMEOUT_MS,
+      'Cloud sync timed out.'
     );
-    if (error) return { synced: false };
-    await removePendingSyncMutation(queueId);
-    return { synced: true };
+    if (error) return { synced: false, cachedLocally };
+    await removePendingSyncMutation(queueId).catch(() => undefined);
+    return { synced: true, cachedLocally };
   } catch {
-    return { synced: false };
+    return { synced: false, cachedLocally };
   }
 }
 
@@ -301,34 +354,42 @@ export async function synchronizeVault(
 
   if (isSupabaseConfigured && navigator.onLine) {
     const sb = getSupabase();
-    const queue = await getPendingSyncMutations();
+    const queue = await getPendingSyncMutations().catch(() => []);
 
     for (const item of queue) {
       if (item.record.vaultId !== vaultId) continue;
-      const { error } = await sb.from(item.table).upsert(
-        {
-          id: item.record.id,
-          vault_id: item.record.vaultId,
-          user_id: userId,
-          ciphertext: item.record.ciphertext,
-          iv: item.record.iv,
-          encryption_version: item.record.encryptionVersion,
-          revision: item.record.revision,
-          is_deleted: item.record.isDeleted,
-          client_updated_at: item.record.clientUpdatedAt,
-        },
-        { onConflict: 'id' }
+      const { error } = await withNetTimeout(
+        sb.from(item.table).upsert(
+          {
+            id: item.record.id,
+            vault_id: item.record.vaultId,
+            user_id: userId,
+            ciphertext: item.record.ciphertext,
+            iv: item.record.iv,
+            encryption_version: item.record.encryptionVersion,
+            revision: item.record.revision,
+            is_deleted: item.record.isDeleted,
+            client_updated_at: item.record.clientUpdatedAt,
+          },
+          { onConflict: 'id' }
+        ),
+        NET_TIMEOUT_MS,
+        'Cloud sync timed out while pushing queued changes.'
       );
       if (!error) {
-        await removePendingSyncMutation(item.queueId);
+        await removePendingSyncMutation(item.queueId).catch(() => undefined);
         pushed++;
       }
     }
 
-    const [remoteCredsRes, remoteCatsRes] = await Promise.all([
-      sb.from('encrypted_credentials').select('*').eq('vault_id', vaultId),
-      sb.from('encrypted_categories').select('*').eq('vault_id', vaultId),
-    ]);
+    const [remoteCredsRes, remoteCatsRes] = await withNetTimeout(
+      Promise.all([
+        sb.from('encrypted_credentials').select('*').eq('vault_id', vaultId),
+        sb.from('encrypted_categories').select('*').eq('vault_id', vaultId),
+      ]),
+      NET_TIMEOUT_MS,
+      'Cloud sync timed out while fetching encrypted records.'
+    );
 
     if (remoteCredsRes.error) {
       throw new Error(`Sync failed (credentials): ${remoteCredsRes.error.message}`);
@@ -364,15 +425,17 @@ export async function synchronizeVault(
       return { merged: Array.from(byId.values()), toWrite };
     };
 
-    const localCreds = await getAllEncryptedCredentials(vaultId);
-    const localCats = await getAllEncryptedCategories(vaultId);
+    const [localCreds, localCats] = await Promise.all([
+      getAllEncryptedCredentials(vaultId).catch(() => []),
+      getAllEncryptedCategories(vaultId).catch(() => []),
+    ]);
 
     const credMerge = merge(localCreds, (remoteCredsRes.data ?? []) as RemoteEncryptedRow[]);
     const catMerge = merge(localCats, (remoteCatsRes.data ?? []) as RemoteEncryptedRow[]);
 
     await Promise.all([
-      putEncryptedCredentialsBulk(credMerge.toWrite),
-      putEncryptedCategoriesBulk(catMerge.toWrite),
+      putEncryptedCredentialsBulk(credMerge.toWrite).catch(() => undefined),
+      putEncryptedCategoriesBulk(catMerge.toWrite).catch(() => undefined),
     ]);
 
     return {
@@ -387,8 +450,8 @@ export async function synchronizeVault(
 
   // Offline fallback: return local encrypted cache
   const [credentials, categories] = await Promise.all([
-    getAllEncryptedCredentials(vaultId),
-    getAllEncryptedCategories(vaultId),
+    getAllEncryptedCredentials(vaultId).catch(() => []),
+    getAllEncryptedCategories(vaultId).catch(() => []),
   ]);
   return {
     pushed: 0,
