@@ -111,7 +111,8 @@ export async function createRemoteVaultBundle(
   bundle: VaultKeyBundle,
   recoveryVerified: boolean
 ): Promise<void> {
-  await saveVaultBundleCache(userId, bundle);
+  // Fail-soft local cache write so blocked IndexedDB on mobile never stalls vault creation
+  await saveVaultBundleCache(userId, bundle).catch(() => undefined);
   if (!isSupabaseConfigured) return;
 
   const now = new Date().toISOString();
@@ -134,7 +135,7 @@ export async function createRemoteVaultBundle(
   const timeoutPromise = new Promise<never>((_resolve, reject) => {
     window.setTimeout(
       () => reject(new Error('Cloud vault initialization timed out. Check your connection and retry.')),
-      20000
+      15000
     );
   });
 

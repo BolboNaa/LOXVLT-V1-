@@ -5,8 +5,8 @@ import { pickVerificationIndices } from '../../security';
 interface RecoverySetupProps {
   phrase: string;
   submitLabel?: string;
-  onVerified: () => Promise<void>;
-  onSkip?: () => Promise<void>;
+  onVerified: (onProgress?: (label: string) => void) => Promise<void>;
+  onSkip?: (onProgress?: (label: string) => void) => Promise<void>;
 }
 
 export const RecoverySetup: React.FC<RecoverySetupProps> = ({
@@ -22,6 +22,7 @@ export const RecoverySetup: React.FC<RecoverySetupProps> = ({
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [statusLabel, setStatusLabel] = useState('Wrapping Keys…');
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
@@ -42,8 +43,9 @@ export const RecoverySetup: React.FC<RecoverySetupProps> = ({
       }
     }
     setBusy(true);
+    setStatusLabel('1/4 Deriving key…');
     try {
-      await onVerified();
+      await onVerified((label) => setStatusLabel(label));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to initialize recovery envelope.');
     } finally {
@@ -119,10 +121,22 @@ export const RecoverySetup: React.FC<RecoverySetupProps> = ({
           {onSkip && (
             <button
               type="button"
-              onClick={() => void onSkip()}
+              disabled={busy}
+              onClick={async () => {
+                setError(null);
+                setBusy(true);
+                setStatusLabel('1/4 Deriving key…');
+                try {
+                  await onSkip((label) => setStatusLabel(label));
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : 'Vault setup failed.');
+                } finally {
+                  setBusy(false);
+                }
+              }}
               className="w-full text-center text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] py-1 cursor-pointer"
             >
-              Skip verification for now (not recommended)
+              {busy ? statusLabel : 'Skip verification for now (not recommended)'}
             </button>
           )}
         </>
@@ -156,11 +170,11 @@ export const RecoverySetup: React.FC<RecoverySetupProps> = ({
             ))}
           </div>
           <div className="grid grid-cols-2 gap-2.5 pt-1">
-            <button type="button" onClick={() => setStep('save')} className="lox-btn-ghost">
+            <button type="button" disabled={busy} onClick={() => setStep('save')} className="lox-btn-ghost">
               Back
             </button>
-            <button type="submit" disabled={busy} className="lox-btn-primary">
-              {busy ? 'Wrapping Keys…' : submitLabel}
+            <button type="submit" disabled={busy} className="lox-btn-primary text-xs">
+              {busy ? statusLabel : submitLabel}
             </button>
           </div>
         </form>

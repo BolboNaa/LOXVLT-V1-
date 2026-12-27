@@ -412,8 +412,8 @@ export const Onboarding: React.FC = () => {
           </div>
           <RecoverySetup
             phrase={pendingRecoveryPhrase}
-            onVerified={() => completeRecoverySetup(true)}
-            onSkip={() => completeRecoverySetup(false)}
+            onVerified={(onProgress) => completeRecoverySetup(true, onProgress)}
+            onSkip={(onProgress) => completeRecoverySetup(false, onProgress)}
           />
         </div>
       )}

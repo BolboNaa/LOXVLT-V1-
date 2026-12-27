@@ -119,7 +119,7 @@ interface LoxvltContextValue {
   // Onboarding & Unlock
   pendingRecoveryPhrase: string;
   completeMasterPasswordStep: (masterPassword: string) => Promise<string>;
-  completeRecoverySetup: (verified: boolean) => Promise<void>;
+  completeRecoverySetup: (verified: boolean, onProgress?: (label: string) => void) => Promise<void>;
   setupBiometricUnlock: () => Promise<boolean>;
   skipBiometricSetup: () => void;
   unlockWithMasterPassword: (masterPassword: string) => Promise<void>;
@@ -471,42 +471,51 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const completeRecoverySetup = useCallback(
-    async (verified: boolean) => {
+    async (verified: boolean, onProgress?: (label: string) => void) => {
       if (!user) throw new Error('Account session missing.');
       const mp = pendingMasterPasswordRef.current;
       const phrase = pendingRecoveryPhrase;
       if (!mp || !phrase) throw new Error('Onboarding state expired. Please restart setup.');
 
+      onProgress?.('1/3 Deriving key…');
       const { bundle, dek } = await initializeVaultKeyBundle(mp, phrase);
 
+      onProgress?.('2/3 Creating vault keys…');
       const subKeys = await deriveVaultSubKeys(dek);
       dekRef.current = dek;
       subKeysRef.current = subKeys;
 
+      onProgress?.('3/3 Saving to cloud…');
       await createRemoteVaultBundle(user.id, bundle, verified);
+
+      // Vault is safely created in Supabase — clear sensitive onboarding state now
       pendingMasterPasswordRef.current = '';
       setPendingRecoveryPhrase('');
       setVaultBundle(bundle);
       setRecoveryVerified(verified);
 
-      // Seed & encrypt all 8 default categories
       const defaultCats = createDefaultCategories(bundle.vaultId);
-      await Promise.all(
-        defaultCats.map(async (cat) => {
-          const enc = await encryptCategoryRecord(cat, subKeys);
-          await saveAndQueueRecord(user.id, 'encrypted_categories', enc);
-        })
-      );
       setCategories(defaultCats);
+      updatePreferences({ lastUnlockAt: new Date().toISOString() });
 
-      // Register current device
-      const reg = await registerCurrentDevice(user.id, bundle.vaultId, preferences.deviceId);
-      if (reg) {
-        updatePreferences({ deviceId: reg.id, lastUnlockAt: new Date().toISOString() });
-        setTrustedDevices([reg]);
-      } else {
-        updatePreferences({ lastUnlockAt: new Date().toISOString() });
-      }
+      // Persist encrypted default categories & register device in background so UI never stalls
+      void (async () => {
+        try {
+          await Promise.all(
+            defaultCats.map(async (cat) => {
+              const enc = await encryptCategoryRecord(cat, subKeys);
+              await saveAndQueueRecord(user.id, 'encrypted_categories', enc).catch(() => undefined);
+            })
+          );
+          const reg = await registerCurrentDevice(user.id, bundle.vaultId, preferences.deviceId).catch(() => null);
+          if (reg) {
+            updatePreferences({ deviceId: reg.id });
+            setTrustedDevices([reg]);
+          }
+        } catch {
+          // Non-blocking; offline queue / next sync retries automatically
+        }
+      })();
 
       if (biometricStatus.available && biometricStatus.strongBiometric) {
         setStage('onboarding-biometric');

@@ -13,9 +13,9 @@ import {
 import { base64UrlToBytes, bytesToBase64Url, randomBytes } from './cryptoEngine';
 import { zeroBytes } from './secureMemory';
 
-const WORKER_READY_TIMEOUT_MS = 4000;
-const WORKER_COMPUTE_TIMEOUT_MS = 12000;
-const DIRECT_COMPUTE_TIMEOUT_MS = 15000;
+const WORKER_READY_TIMEOUT_MS = 3500;
+const WORKER_COMPUTE_TIMEOUT_MS = 6000;
+const DIRECT_COMPUTE_TIMEOUT_MS = 10000;
 
 export interface MasterPasswordStrength {
   score: number; // 0–4
@@ -67,6 +67,14 @@ export function evaluateMasterPassword(password: string): MasterPasswordStrength
 
 export function generateKdfSalt(): string {
   return bytesToBase64Url(randomBytes(KDF_SALT_BYTES));
+}
+
+function isMobileOrConstrainedDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+  if (typeof mem === 'number' && mem <= 4) return true;
+  if (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)) return true;
+  return false;
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number, code: string, message: string): Promise<T> {
@@ -130,7 +138,6 @@ async function runArgon2InWorker(
       reject(new SecurityError(code, message));
     };
 
-    // Fail fast if mobile browser/WebView refuses to load module worker
     readyTimer = globalThis.setTimeout(() => {
       fail('KDF_WORKER_TIMEOUT', 'Argon2id worker did not initialize in time.');
     }, WORKER_READY_TIMEOUT_MS);
@@ -191,8 +198,8 @@ async function runArgon2Direct(
   salt: Uint8Array,
   params: Argon2Params
 ): Promise<Uint8Array> {
-  // Yield one frame so any button/loading state paints before WASM runs on main thread
-  await new Promise((r) => globalThis.setTimeout(r, 16));
+  // Yield a frame so UI state updates paint before WASM runs
+  await new Promise((r) => globalThis.setTimeout(r, 20));
   const derived = await withTimeout(
     argon2id({
       password,
@@ -246,29 +253,49 @@ export async function deriveMasterKek(
 
 /**
  * Derive a KEK for a NEW vault or master password rotation.
- * Tries DEFAULT_ARGON2_PARAMS (64 MiB) first; if the device runs out of WASM memory
- * or times out, cleanly retries with CONSTRAINED_ARGON2_PARAMS (19 MiB OWASP minimum)
- * and returns the exact parameters used so vaults.kdf_parameters stays authoritative.
+ * Always keeps mobile browsers responsive by choosing OWASP-minimum 19 MiB on
+ * mobile/constrained devices and never running 64 MiB synchronously on the main thread.
+ * Records the exact parameters used so vaults.kdf_parameters stays authoritative.
  */
 export async function deriveMasterKekForNewVault(
   masterPassword: string,
   saltBase64Url: string,
   preferredParams?: Argon2Params
 ): Promise<{ kekBytes: Uint8Array; usedParams: Argon2Params }> {
-  const primary = preferredParams ?? DEFAULT_ARGON2_PARAMS;
+  const salt = base64UrlToBytes(saltBase64Url);
   try {
-    const kekBytes = await deriveMasterKek(masterPassword, saltBase64Url, primary);
-    return { kekBytes, usedParams: primary };
-  } catch {
-    if (primary.memoryKiB <= CONSTRAINED_ARGON2_PARAMS.memoryKiB) {
-      throw new SecurityError(
-        'KDF_FAILED',
-        'Unable to derive encryption key on this device. Please refresh and try again.'
-      );
+    const startParams = preferredParams
+      ? preferredParams
+      : isMobileOrConstrainedDevice()
+        ? { ...CONSTRAINED_ARGON2_PARAMS }
+        : { ...DEFAULT_ARGON2_PARAMS };
+
+    const workerCandidates: Argon2Params[] =
+      startParams.memoryKiB > CONSTRAINED_ARGON2_PARAMS.memoryKiB
+        ? [startParams, { ...CONSTRAINED_ARGON2_PARAMS }]
+        : [startParams];
+
+    if (typeof Worker !== 'undefined') {
+      for (const candidate of workerCandidates) {
+        try {
+          const kekBytes = await runArgon2InWorker(masterPassword, salt, candidate);
+          return { kekBytes, usedParams: candidate };
+        } catch {
+          // Try next candidate or direct fallback
+        }
+      }
     }
-    const fallback = { ...CONSTRAINED_ARGON2_PARAMS };
-    const kekBytes = await deriveMasterKek(masterPassword, saltBase64Url, fallback);
-    return { kekBytes, usedParams: fallback };
+
+    // Never run 64 MiB directly on the main thread (prevents freezing mobile tabs)
+    const directParams =
+      startParams.memoryKiB > CONSTRAINED_ARGON2_PARAMS.memoryKiB
+        ? { ...CONSTRAINED_ARGON2_PARAMS }
+        : startParams;
+
+    const kekBytes = await runArgon2Direct(masterPassword, salt, directParams);
+    return { kekBytes, usedParams: directParams };
+  } finally {
+    zeroBytes(salt);
   }
 }
 

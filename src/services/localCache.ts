@@ -57,7 +57,26 @@ export const DEFAULT_LOCAL_PREFERENCES: LocalPreferences = {
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB is unavailable in this browser mode.'));
+      return;
+    }
+    let settled = false;
+    const timer = globalThis.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('Local encrypted cache timed out (IndexedDB blocked).'));
+    }, 3000);
+
+    let req: IDBOpenDBRequest;
+    try {
+      req = indexedDB.open(DB_NAME, DB_VERSION);
+    } catch (err) {
+      globalThis.clearTimeout(timer);
+      reject(err instanceof Error ? err : new Error('Failed to open IndexedDB.'));
+      return;
+    }
+
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_VAULT)) db.createObjectStore(STORE_VAULT);
@@ -72,8 +91,27 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_LOCAL_META)) db.createObjectStore(STORE_LOCAL_META);
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error('Failed to open local encrypted cache.'));
+    req.onblocked = () => {
+      if (settled) return;
+      settled = true;
+      globalThis.clearTimeout(timer);
+      reject(new Error('Local encrypted cache is blocked by another open tab.'));
+    };
+    req.onsuccess = () => {
+      if (settled) {
+        req.result.close();
+        return;
+      }
+      settled = true;
+      globalThis.clearTimeout(timer);
+      resolve(req.result);
+    };
+    req.onerror = () => {
+      if (settled) return;
+      settled = true;
+      globalThis.clearTimeout(timer);
+      reject(req.error ?? new Error('Failed to open local encrypted cache.'));
+    };
   });
 }
 
