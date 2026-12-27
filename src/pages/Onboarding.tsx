@@ -40,6 +40,7 @@ export const Onboarding: React.FC = () => {
   const [masterConfirm, setMasterConfirm] = useState('');
   const [showPwd, setShowPwd] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [progressLabel, setProgressLabel] = useState('Initializing Vault…');
   const [error, setError] = useState<string | null>(null);
 
   const mpStrength = evaluateMasterPassword(masterPwd);
@@ -86,12 +87,13 @@ export const Onboarding: React.FC = () => {
       return;
     }
     setBusy(true);
+    setProgressLabel('Deriving key…');
     try {
-      await completeMasterPasswordStep(masterPwd);
+      await completeMasterPasswordStep(masterPwd, (label) => setProgressLabel(label));
       setMasterPwd('');
       setMasterConfirm('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not advance setup.');
+      setError(err instanceof Error ? err.message : 'Could not initialize vault. Please retry.');
     } finally {
       setBusy(false);
     }
@@ -296,7 +298,7 @@ export const Onboarding: React.FC = () => {
             <BrandLogo variant="mark" className="h-10" />
             <div>
               <div className="text-[11px] font-semibold uppercase tracking-wider text-cyan-400">
-                Step 1 of 3
+                Vault Setup
               </div>
               <h1 className="text-xl font-extrabold">Create Master Password</h1>
             </div>
@@ -305,6 +307,9 @@ export const Onboarding: React.FC = () => {
           <div className="lox-card p-4 text-xs text-[var(--text-secondary)] leading-relaxed">
             Your Master Password derives a local 256-bit wrapping key via <strong>Argon2id</strong>.
             It is <strong>never</strong> transmitted, logged, or stored in Supabase.
+            <div className="mt-2 text-[11px] text-cyan-300">
+              You can set up your 24-word Recovery Key anytime later under <strong>Security → Recovery Key</strong>.
+            </div>
           </div>
 
           <form onSubmit={onCreateMaster} className="lox-card p-5 space-y-4">
@@ -388,7 +393,7 @@ export const Onboarding: React.FC = () => {
             </div>
 
             <button type="submit" disabled={busy} className="lox-btn-primary w-full py-3">
-              {busy ? 'Generating Recovery Key…' : 'Continue to Recovery Key'}
+              {busy ? progressLabel : 'Create Vault & Enter App'}
             </button>
           </form>
 

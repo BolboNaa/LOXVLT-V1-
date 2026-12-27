@@ -118,7 +118,10 @@ interface LoxvltContextValue {
   handleSignOut: () => Promise<void>;
   // Onboarding & Unlock
   pendingRecoveryPhrase: string;
-  completeMasterPasswordStep: (masterPassword: string) => Promise<string>;
+  completeMasterPasswordStep: (
+    masterPassword: string,
+    onProgress?: (label: string) => void
+  ) => Promise<void>;
   completeRecoverySetup: (verified: boolean, onProgress?: (label: string) => void) => Promise<void>;
   setupBiometricUnlock: () => Promise<boolean>;
   skipBiometricSetup: () => void;
@@ -462,13 +465,70 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setRoute('home');
   }, [wipeEphemeralMemory]);
 
-  const completeMasterPasswordStep = useCallback(async (masterPassword: string): Promise<string> => {
-    pendingMasterPasswordRef.current = masterPassword;
-    const phrase = generateRecoveryPhrase();
-    setPendingRecoveryPhrase(phrase);
-    setStage('onboarding-recovery');
-    return phrase;
-  }, []);
+  const completeMasterPasswordStep = useCallback(
+    async (masterPassword: string, onProgress?: (label: string) => void): Promise<void> => {
+      if (!user) throw new Error('Account session missing. Please sign in again.');
+
+      // Generate an unstored placeholder recovery phrase purely to satisfy the DB NOT NULL
+      // constraint with zero backdoor. recovery_verified_at stays NULL so Security shows
+      // "Verify Now" until the user creates & saves their real 24-word phrase in Security.
+      const throwawayPhrase = generateRecoveryPhrase();
+
+      onProgress?.('Deriving key…');
+      const { bundle, dek } = await initializeVaultKeyBundle(
+        masterPassword,
+        throwawayPhrase,
+        undefined,
+        undefined,
+        onProgress
+      );
+
+      onProgress?.('Creating vault keys…');
+      const subKeys = await deriveVaultSubKeys(dek);
+      dekRef.current = dek;
+      subKeysRef.current = subKeys;
+
+      onProgress?.('Saving to cloud…');
+      await createRemoteVaultBundle(user.id, bundle, false);
+
+      pendingMasterPasswordRef.current = '';
+      setPendingRecoveryPhrase('');
+      setVaultBundle(bundle);
+      setRecoveryVerified(false);
+
+      const defaultCats = createDefaultCategories(bundle.vaultId);
+      setCategories(defaultCats);
+      updatePreferences({ lastUnlockAt: new Date().toISOString() });
+
+      // Persist encrypted default categories & register device in background so entering the app is instant
+      void (async () => {
+        try {
+          await Promise.all(
+            defaultCats.map(async (cat) => {
+              const enc = await encryptCategoryRecord(cat, subKeys);
+              await saveAndQueueRecord(user.id, 'encrypted_categories', enc).catch(() => undefined);
+            })
+          );
+          const reg = await registerCurrentDevice(user.id, bundle.vaultId, preferences.deviceId).catch(() => null);
+          if (reg) {
+            updatePreferences({ deviceId: reg.id });
+            setTrustedDevices([reg]);
+          }
+        } catch {
+          // Non-blocking; offline queue / next sync retries automatically
+        }
+      })();
+
+      if (biometricStatus.available && biometricStatus.strongBiometric) {
+        setStage('onboarding-biometric');
+      } else {
+        setStage('unlocked');
+        setRoute('home');
+        showToast('Vault ready! You can set up your 24-word Recovery Key anytime in Security.', 'success');
+      }
+    },
+    [biometricStatus, preferences.deviceId, showToast, updatePreferences, user]
+  );
 
   const completeRecoverySetup = useCallback(
     async (verified: boolean, onProgress?: (label: string) => void) => {
