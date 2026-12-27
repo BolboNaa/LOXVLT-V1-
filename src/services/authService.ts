@@ -7,6 +7,16 @@ export interface AuthResult {
   needsEmailVerification: boolean;
 }
 
+/**
+ * Full app URL (including subpath like /LOXVLT-V1-/ on GitHub Pages)
+ * so email confirmation & reset links return directly into LOXVLT.
+ */
+function getAuthRedirectUrl(): string {
+  const path = window.location.pathname || '/';
+  const normalizedPath = path.endsWith('/') ? path : path.replace(/[^/]*$/, '');
+  return `${window.location.origin}${normalizedPath}`;
+}
+
 export async function signUpAccount(
   email: string,
   password: string,
@@ -18,10 +28,19 @@ export async function signUpAccount(
     password,
     options: {
       data: { display_name: displayName.trim() },
-      emailRedirectTo: window.location.origin,
+      emailRedirectTo: getAuthRedirectUrl(),
     },
   });
   if (error) throw new Error(error.message);
+
+  // Supabase returns an empty identities array when the email already exists
+  // (anti-enumeration) without sending a new signup confirmation email.
+  if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+    throw new Error(
+      'This email is already registered. Please sign in instead (or check Spam/Trash for an earlier confirmation email).'
+    );
+  }
+
   return {
     user: data.user,
     session: data.session,
@@ -48,6 +67,9 @@ export async function resendVerificationEmail(email: string): Promise<void> {
   const { error } = await sb.auth.resend({
     type: 'signup',
     email: email.trim(),
+    options: {
+      emailRedirectTo: getAuthRedirectUrl(),
+    },
   });
   if (error) throw new Error(error.message);
 }
@@ -83,7 +105,7 @@ export async function reauthenticateWithPassword(email: string, password: string
 export async function sendPasswordReset(email: string): Promise<void> {
   const sb = getSupabase();
   const { error } = await sb.auth.resetPasswordForEmail(email.trim(), {
-    redirectTo: window.location.origin,
+    redirectTo: getAuthRedirectUrl(),
   });
   if (error) throw new Error(error.message);
 }
