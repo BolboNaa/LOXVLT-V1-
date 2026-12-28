@@ -6,7 +6,7 @@
 - **Biometric Decrypt Boundary:** Android Keystore wraps the local DEK copy behind `AUTH_BIOMETRIC_STRONG`; ephemeral DEK lives in volatile JS memory only while unlocked and is wiped via `zeroBytes()` on lock/background.
 - **HIBP Breach Checking:** Opt-in k-anonymity range check sending only the first 5 uppercase hex chars of SHA-1.
 - **Branding:** Dark/light theme variants of the long wordmark generated from the supplied logos; adaptive Android launcher icons generated from the short padlock mark across `mdpi`–`xxxhdpi`.
-- **About LOXVLT & Developer:** Lists founder **Biplab Ghosh**, email `biplabghosh.97@gmail.com`, embedded LinkedIn logo link (`https://www.linkedin.com/in/biplab-ghosh-1a8519206`), and embedded Telegram logo link (`https://t.me/BiplabGhosh95`).
+- **About LOXVLT & Developer:** Lists founder **Biplab Ghosh**, embedded LinkedIn logo link (`https://www.linkedin.com/in/biplab-ghosh-1a8519206`), and embedded Telegram logo link (`https://t.me/BiplabGhosh95`).
 
 ## Automated Verification Completed
 - `npx vitest run` — 7/7 tests passing (AES-256-GCM round-trip, unique IVs, tampered ciphertext/AAD/wrong-key rejection, Argon2id + BIP-39 24-word recovery, zero-reencryption master password rotation, ECDH P-256 + 6-digit SAS device pairing, CSPRNG password/passphrase generator w/ Favorite Phrase, UI-only password masking & audit score).
