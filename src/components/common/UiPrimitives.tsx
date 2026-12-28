@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import type { ToastMessage } from '../../store/useLoxvltStore';
 
@@ -39,10 +40,10 @@ export const SheetModal: React.FC<{
   onClose: () => void;
   children: React.ReactNode;
 }> = ({ open, title, subtitle, onClose, children }) => {
-  if (!open) return null;
-  return (
+  if (!open || typeof document === 'undefined') return null;
+  return createPortal(
     <div
-      className="lox-fade-in fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-sm p-0 sm:p-4"
+      className="lox-fade-in fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-sm p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -50,7 +51,7 @@ export const SheetModal: React.FC<{
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="lox-sheet-enter w-full max-w-[480px] sm:max-w-[520px] max-h-[92dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-5 pb-8 shadow-2xl">
+      <div className="lox-sheet-enter w-full max-w-[480px] sm:max-w-[520px] max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-5 pb-8 safe-bottom shadow-2xl">
         <div className="flex items-start justify-between gap-3 mb-4">
           <div>
             <h2 className="text-lg font-bold tracking-tight">{title}</h2>
@@ -67,7 +68,8 @@ export const SheetModal: React.FC<{
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 
@@ -138,7 +140,7 @@ export const ToastBanner: React.FC<{ toast: ToastMessage | null }> = ({ toast })
         : 'border-cyan-400/45 bg-slate-900/95 text-slate-100';
 
   return (
-    <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[70] w-[calc(100%-32px)] max-w-[440px] pointer-events-none">
+    <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[80] w-[calc(100%-32px)] max-w-[440px] pointer-events-none">
       <div
         role="status"
         className={`lox-toast-enter rounded-2xl border px-4 py-3 text-xs font-medium shadow-2xl backdrop-blur-md text-center ${toneClass}`}

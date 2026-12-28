@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Copy,
   Download,
@@ -108,9 +109,11 @@ export const ImportShareModal: React.FC<ImportShareModalProps> = ({ token, onDis
     close();
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/80 backdrop-blur-sm p-3">
-      <div className="lox-card w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 space-y-4">
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
+    <div className="lox-fade-in fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-slate-950/80 backdrop-blur-sm p-3">
+      <div className="lox-sheet-enter lox-card w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 safe-bottom space-y-4">
         <div className="flex items-start justify-between gap-2">
           <div>
             <h2 className="text-lg font-extrabold tracking-tight flex items-center gap-2">
@@ -262,6 +265,7 @@ export const ImportShareModal: React.FC<ImportShareModalProps> = ({ token, onDis
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
