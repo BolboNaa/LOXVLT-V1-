@@ -7,8 +7,12 @@
  */
 
 export function zeroBytes(buf: Uint8Array | null | undefined): void {
-  if (!buf) return;
-  buf.fill(0);
+  if (!buf || buf.byteLength === 0) return;
+  try {
+    buf.fill(0);
+  } catch {
+    // Buffer may already be detached after postMessage transfer
+  }
 }
 
 /**

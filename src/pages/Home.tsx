@@ -125,7 +125,7 @@ export const Home: React.FC = () => {
         <div className="flex items-center justify-between gap-3">
           <BrandLogo
             variant="long"
-            className="h-14 sm:h-16 lg:h-12 max-w-[78%] object-contain object-left"
+            className="h-16 sm:h-20 lg:h-16 max-w-[82%] object-contain object-left"
           />
           <button
             type="button"

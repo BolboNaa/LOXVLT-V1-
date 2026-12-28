@@ -136,15 +136,24 @@ async function runArgon2InWorker(
       worker.onmessage = null;
       worker.onerror = null;
       worker.onmessageerror = null;
-      worker.terminate();
-      zeroBytes(saltCopy);
+      try {
+        worker.terminate();
+      } catch {
+        // Ignore terminate errors on closed workers
+      }
+      if (saltCopy.byteLength > 0) {
+        zeroBytes(saltCopy);
+      }
     };
 
     const fail = (code: string, message: string) => {
       if (settled) return;
       settled = true;
-      cleanup();
-      reject(new SecurityError(code, message));
+      try {
+        cleanup();
+      } finally {
+        reject(new SecurityError(code, message));
+      }
     };
 
     readyTimer = globalThis.setTimeout(() => {
@@ -163,11 +172,14 @@ async function runArgon2InWorker(
       }
       if (event.data?.id !== reqId || settled) return;
       settled = true;
-      cleanup();
-      if (event.data.ok && event.data.derived) {
-        resolve(event.data.derived instanceof Uint8Array ? event.data.derived : new Uint8Array(event.data.derived));
-      } else {
-        reject(new SecurityError('KDF_FAILED', event.data.error ?? 'Argon2id worker failed.'));
+      try {
+        cleanup();
+      } finally {
+        if (event.data.ok && event.data.derived) {
+          resolve(event.data.derived instanceof Uint8Array ? event.data.derived : new Uint8Array(event.data.derived));
+        } else {
+          reject(new SecurityError('KDF_FAILED', event.data.error ?? 'Argon2id worker failed.'));
+        }
       }
     };
 
