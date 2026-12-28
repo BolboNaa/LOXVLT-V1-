@@ -120,23 +120,30 @@ export const Home: React.FC = () => {
 
   return (
     <div className="px-4 pt-5 pb-28 lg:px-8 lg:py-8 lg:pb-12 space-y-5 safe-top">
-      {/* Header with prominent Full LOXVLT Logo + compact Welcome Back */}
-      <header className="space-y-2.5">
+      {/* Header: Large Full Logo on Mobile (hidden on desktop where Sidebar shows it) */}
+      <header className="space-y-2.5 lg:space-y-0">
         <div className="flex items-center justify-between gap-3">
           <BrandLogo
             variant="long"
-            className="h-16 sm:h-20 lg:h-16 max-w-[82%] object-contain object-left"
+            className="lg:hidden h-16 sm:h-20 max-w-[82%] object-contain object-left"
           />
+          <div className="hidden lg:flex lg:flex-col">
+            <h1 className="text-2xl font-extrabold tracking-tight">Welcome Back</h1>
+            <div className="flex items-center gap-1.5 text-xs text-[var(--text-muted)] mt-0.5">
+              <ShieldCheck className="w-3.5 h-3.5 text-cyan-400" />
+              <span>Zero-Knowledge · AES-256</span>
+            </div>
+          </div>
           <button
             type="button"
             onClick={() => navigate('settings')}
             aria-label="Account settings"
-            className="w-10 h-10 shrink-0 rounded-full border border-cyan-400/45 bg-cyan-500/12 flex items-center justify-center text-cyan-300 cursor-pointer"
+            className="w-10 h-10 shrink-0 rounded-full border border-cyan-400/45 bg-cyan-500/12 flex items-center justify-center text-cyan-300 cursor-pointer transition-transform duration-150 hover:scale-105 active:scale-95"
           >
             <User className="w-5 h-5" />
           </button>
         </div>
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex lg:hidden items-center justify-between gap-2">
           <h1 className="text-sm font-semibold text-[var(--text-secondary)] tracking-tight">
             Welcome Back
           </h1>
@@ -233,7 +240,7 @@ export const Home: React.FC = () => {
               <button
                 type="button"
                 onClick={() => navigate('vault')}
-                className="rounded-2xl p-4 text-left text-white relative overflow-hidden cursor-pointer transition-transform active:scale-[0.98]"
+                className="lox-card-hover rounded-2xl p-4 text-left text-white relative overflow-hidden cursor-pointer"
                 style={{
                   background: 'linear-gradient(135deg, #06b6d4 0%, #3b82f6 55%, #6366f1 100%)',
                 }}
@@ -246,7 +253,7 @@ export const Home: React.FC = () => {
               <button
                 type="button"
                 onClick={() => navigate('vault')}
-                className="rounded-2xl p-4 text-left text-white relative overflow-hidden cursor-pointer transition-transform active:scale-[0.98]"
+                className="lox-card-hover rounded-2xl p-4 text-left text-white relative overflow-hidden cursor-pointer"
                 style={{
                   background: 'linear-gradient(135deg, #8b5cf6 0%, #a855f7 52%, #34d399 100%)',
                 }}
@@ -262,7 +269,7 @@ export const Home: React.FC = () => {
               <button
                 type="button"
                 onClick={() => navigate('security')}
-                className="lox-card w-full px-4 py-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-[var(--bg-card-hover)] transition-colors"
+                className="lox-card lox-card-hover w-full px-4 py-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-[var(--bg-card-hover)]"
               >
                 <span className="text-sm font-semibold">Security Status</span>
                 <div className="flex items-center gap-2.5">
@@ -278,7 +285,7 @@ export const Home: React.FC = () => {
               <button
                 type="button"
                 onClick={() => navigate('generator')}
-                className="lox-card w-full px-4 py-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-[var(--bg-card-hover)] transition-colors"
+                className="lox-card lox-card-hover w-full px-4 py-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-[var(--bg-card-hover)]"
               >
                 <div className="flex items-center gap-2.5">
                   <div className="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-300">

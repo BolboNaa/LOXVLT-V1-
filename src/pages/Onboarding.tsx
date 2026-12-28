@@ -114,7 +114,7 @@ export const Onboarding: React.FC = () => {
       {stage === 'welcome' && (
         <div className="flex flex-1 flex-col justify-between py-4">
           <div className="flex flex-col items-center text-center mt-10">
-            <BrandLogo variant="long" className="h-20 mb-5" />
+            <BrandLogo variant="long" className="h-11 mb-5" />
             <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-[11px] font-semibold text-cyan-300 mb-5">
               <ShieldCheck className="w-3.5 h-3.5" />
               Zero-Knowledge · AES-256-GCM · Argon2id
@@ -180,7 +180,7 @@ export const Onboarding: React.FC = () => {
           </button>
 
           <div className="flex items-center gap-3 mb-6">
-            <BrandLogo variant="mark" className="h-11" />
+            <BrandLogo variant="mark" className="h-9" />
             <div>
               <h1 className="text-2xl font-extrabold tracking-tight">
                 {stage === 'login' ? 'Sign In' : 'Create Account'}
@@ -310,7 +310,7 @@ export const Onboarding: React.FC = () => {
       {stage === 'onboarding-master' && (
         <div className="flex flex-1 flex-col justify-center space-y-5">
           <div className="flex items-center gap-3">
-            <BrandLogo variant="mark" className="h-10" />
+            <BrandLogo variant="mark" className="h-9" />
             <div>
               <div className="text-[11px] font-semibold uppercase tracking-wider text-cyan-400">
                 Vault Setup

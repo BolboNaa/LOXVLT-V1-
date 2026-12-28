@@ -1,7 +1,6 @@
 import React from 'react';
 import {
   Home,
-  Info,
   Lock,
   LockKeyhole,
   Settings,
@@ -21,7 +20,6 @@ const SIDEBAR_ITEMS: Array<{
   { route: 'generator', label: 'Generator', icon: Sparkles },
   { route: 'security', label: 'Security', icon: ShieldCheck },
   { route: 'settings', label: 'Settings', icon: Settings },
-  { route: 'about', label: 'About', icon: Info },
 ];
 
 export const DesktopSidebar: React.FC = () => {
@@ -34,8 +32,8 @@ export const DesktopSidebar: React.FC = () => {
     >
       <div className="space-y-6">
         <div className="px-2">
-          <BrandLogo variant="long" className="h-11 object-contain object-left" />
-          <div className="mt-2 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+          <BrandLogo variant="long" className="h-8 object-contain object-left" />
+          <div className="mt-2.5 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
             <span
               className={`w-2 h-2 rounded-full ${online ? 'bg-emerald-400' : 'bg-amber-400'}`}
             />
@@ -45,19 +43,23 @@ export const DesktopSidebar: React.FC = () => {
 
         <nav className="space-y-1">
           {SIDEBAR_ITEMS.map(({ route: itemRoute, label, icon: Icon }) => {
-            const active = route === itemRoute;
+            const active = route === itemRoute || (itemRoute === 'settings' && route === 'about');
             return (
               <button
                 key={itemRoute}
                 type="button"
                 onClick={() => navigate(itemRoute)}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold cursor-pointer transition-colors ${
+                className={`group w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold cursor-pointer transition-all duration-150 ${
                   active
-                    ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-400/35'
-                    : 'text-[var(--text-secondary)] border border-transparent hover:bg-[var(--bg-card-hover)] hover:text-[var(--text-primary)]'
+                    ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-400/35 translate-x-0.5'
+                    : 'text-[var(--text-secondary)] border border-transparent hover:bg-[var(--bg-card-hover)] hover:text-[var(--text-primary)] hover:translate-x-0.5'
                 }`}
               >
-                <Icon className="w-4 h-4 shrink-0" />
+                <Icon
+                  className={`w-4 h-4 shrink-0 transition-transform duration-150 ${
+                    active ? 'scale-110' : 'group-hover:scale-105'
+                  }`}
+                />
                 <span>{label}</span>
               </button>
             );

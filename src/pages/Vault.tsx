@@ -223,7 +223,7 @@ export const Vault: React.FC = () => {
                     setViewing(rec);
                   }
                 }}
-                className="lox-card p-3.5 flex flex-col gap-2.5 cursor-pointer hover:border-cyan-400/45 transition-colors"
+                className="lox-card lox-card-hover p-3.5 flex flex-col gap-2.5 cursor-pointer hover:border-cyan-400/45"
               >
                 <div className="flex items-start justify-between gap-2.5">
                   <div className="flex items-center gap-3 min-w-0">
@@ -259,7 +259,9 @@ export const Vault: React.FC = () => {
                     }`}
                   >
                     <Star
-                      className={`w-4 h-4 ${rec.data.isFavourite ? 'fill-amber-400 text-amber-400' : ''}`}
+                      className={`w-4 h-4 ${
+                        rec.data.isFavourite ? 'fill-amber-400 text-amber-400 lox-star-pop' : ''
+                      }`}
                     />
                   </button>
                 </div>

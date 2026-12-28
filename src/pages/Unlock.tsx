@@ -70,7 +70,7 @@ export const Unlock: React.FC = () => {
   return (
     <div className="lox-shell flex flex-col justify-between px-5 py-10 safe-top safe-bottom">
       <div className="flex flex-col items-center text-center mt-6">
-        <BrandLogo variant="long" className="h-16 mb-3" />
+        <BrandLogo variant="long" className="h-9 mb-3" />
         <p className="text-xs text-[var(--text-muted)]">{user?.email}</p>
         <h1 className="text-2xl font-extrabold tracking-tight mt-4">Vault Locked</h1>
         <p className="text-xs text-[var(--text-secondary)] mt-1">

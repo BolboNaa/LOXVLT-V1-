@@ -167,7 +167,7 @@ export const ViewCredential: React.FC<ViewCredentialProps> = ({ record, onClose,
           >
             <Star
               className={`w-5 h-5 transition-colors ${
-                activeRecord.data.isFavourite ? 'fill-amber-400 text-amber-400' : ''
+                activeRecord.data.isFavourite ? 'fill-amber-400 text-amber-400 lox-star-pop' : ''
               }`}
             />
           </button>

@@ -29,7 +29,7 @@ export const About: React.FC = () => {
       </header>
 
       <div className="lox-card-accent p-6 flex flex-col items-center text-center space-y-3">
-        <BrandLogo variant="long" className="h-16" />
+        <BrandLogo variant="long" className="h-10" />
         <span className="inline-flex items-center gap-1.5 rounded-full bg-cyan-500/12 border border-cyan-400/35 px-3 py-1 text-[11px] font-semibold text-cyan-300">
           <ShieldCheck className="w-3.5 h-3.5" />
           Zero-Knowledge Password Manager

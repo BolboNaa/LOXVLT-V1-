@@ -67,12 +67,14 @@ const AppRouter: React.FC = () => {
       <ToastBanner toast={toast} />
       <DesktopSidebar />
       <main className="w-full max-w-[480px] lg:max-w-5xl lg:flex-1 lg:mx-auto min-h-dvh relative">
-        {route === 'home' && <Home />}
-        {route === 'vault' && <Vault />}
-        {route === 'generator' && <Generator />}
-        {route === 'security' && <Security />}
-        {route === 'settings' && <Settings />}
-        {route === 'about' && <About />}
+        <div key={route} className="lox-page-enter">
+          {route === 'home' && <Home />}
+          {route === 'vault' && <Vault />}
+          {route === 'generator' && <Generator />}
+          {route === 'security' && <Security />}
+          {route === 'settings' && <Settings />}
+          {route === 'about' && <About />}
+        </div>
       </main>
       <BottomNav />
       {shareOverlay}

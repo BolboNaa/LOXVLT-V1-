@@ -42,7 +42,7 @@ export const SheetModal: React.FC<{
   if (!open) return null;
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-sm p-0 sm:p-4"
+      className="lox-fade-in fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-sm p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -141,7 +141,7 @@ export const ToastBanner: React.FC<{ toast: ToastMessage | null }> = ({ toast })
     <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[70] w-[calc(100%-32px)] max-w-[440px] pointer-events-none">
       <div
         role="status"
-        className={`rounded-2xl border px-4 py-3 text-xs font-medium shadow-2xl backdrop-blur-md text-center ${toneClass}`}
+        className={`lox-toast-enter rounded-2xl border px-4 py-3 text-xs font-medium shadow-2xl backdrop-blur-md text-center ${toneClass}`}
       >
         {toast.text}
       </div>

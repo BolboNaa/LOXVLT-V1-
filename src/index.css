@@ -292,11 +292,22 @@ html.dark body {
   }
 }
 
-/* Subtle modal entrance */
+/* Lightweight GPU-composited UI animations (transform & opacity only) */
 @keyframes loxSlideUp {
   from {
     opacity: 0;
-    transform: translateY(18px);
+    transform: translateY(18px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes loxPageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
@@ -304,12 +315,103 @@ html.dark body {
   }
 }
 
+@keyframes loxFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes loxToastEnter {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes loxStarPop {
+  0% {
+    transform: scale(0.8);
+  }
+  55% {
+    transform: scale(1.22);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes loxIndicatorIn {
+  from {
+    opacity: 0;
+    transform: scaleX(0.4);
+  }
+  to {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
 .lox-sheet-enter {
-  animation: loxSlideUp 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: loxSlideUp 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.lox-page-enter {
+  animation: loxPageEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.lox-fade-in {
+  animation: loxFadeIn 160ms ease-out both;
+}
+
+.lox-toast-enter {
+  animation: loxToastEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.lox-star-pop {
+  animation: loxStarPop 280ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.lox-indicator-in {
+  animation: loxIndicatorIn 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.lox-card-hover {
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms ease,
+    background-color 160ms ease, box-shadow 180ms ease;
+}
+
+@media (hover: hover) {
+  .lox-card-hover:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.28);
+  }
+}
+
+.lox-card-hover:active {
+  transform: scale(0.985);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .lox-sheet-enter {
+  .lox-sheet-enter,
+  .lox-page-enter,
+  .lox-fade-in,
+  .lox-toast-enter,
+  .lox-star-pop,
+  .lox-indicator-in {
     animation: none;
+  }
+  .lox-card-hover {
+    transition: none;
+  }
+  .lox-card-hover:hover,
+  .lox-card-hover:active {
+    transform: none;
   }
 }

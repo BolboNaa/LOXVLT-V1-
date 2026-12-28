@@ -30,13 +30,13 @@ export const BottomNav: React.FC = () => {
             >
               {active && (
                 <span
-                  className="absolute -top-2 h-[3px] w-10 rounded-full"
+                  className="lox-indicator-in absolute -top-2 h-[3px] w-10 rounded-full"
                   style={{ background: 'linear-gradient(90deg, #22d3ee, #a855f7)' }}
                 />
               )}
               <Icon
-                className={`w-5 h-5 ${
-                  active ? 'text-cyan-400' : 'text-[var(--text-muted)]'
+                className={`w-5 h-5 transition-transform duration-150 ${
+                  active ? 'text-cyan-400 scale-110' : 'text-[var(--text-muted)]'
                 }`}
               />
               <span
