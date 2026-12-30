@@ -71,8 +71,23 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Configure preinstalled Android SDK
+        shell: bash
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "Using Android SDK at: ${SDK_DIR}"
+          echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "$GITHUB_ENV"
+          SDKMANAGER="$(command -v sdkmanager || ls "${SDK_DIR}"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | tail -n 1 || true)"
+          if [[ -n "${SDKMANAGER}" ]]; then
+            echo "Found sdkmanager: ${SDKMANAGER}"
+            yes | "${SDKMANAGER}" --sdk_root="${SDK_DIR}" --licenses > /dev/null 2>&1 || true
+            if [[ ! -d "${SDK_DIR}/platforms/android-36" ]]; then
+              "${SDKMANAGER}" --sdk_root="${SDK_DIR}" "platforms;android-36" "build-tools;35.0.0"
+            fi
+          else
+            echo "::warning::sdkmanager not found; relying on preinstalled SDK packages and Gradle auto-install."
+          fi
 
       - name: Setup Gradle caching
         uses: gradle/actions/setup-gradle@v4
@@ -121,7 +136,7 @@ jobs:
             echo "::warning::Signing secrets not configured yet. Building unsigned AAB + debug-signed installable APK for testing."
           fi
 
-      - name: Build Android App Bundle (AAB) & Release APK
+      - name: Build Android App Bundle (AAB) & APK
         working-directory: android
         env:
           VERSION_NAME: ${{ steps.meta.outputs.version_name }}
@@ -132,9 +147,10 @@ jobs:
           LOXVLT_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew bundleRelease assembleRelease --no-daemon
-          if [[ "${{ steps.signing.outputs.signed }}" != "true" ]]; then
-            ./gradlew assembleDebug --no-daemon
+          if [[ "${{ steps.signing.outputs.signed }}" == "true" ]]; then
+            ./gradlew bundleRelease assembleRelease --no-daemon
+          else
+            ./gradlew bundleRelease assembleDebug --no-daemon
           fi
 
       - name: Collect build artifacts
