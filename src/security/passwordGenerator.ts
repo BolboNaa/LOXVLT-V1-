@@ -3,6 +3,7 @@
  * Uses rejection sampling over crypto.getRandomValues().
  * NEVER uses Math.random().
  */
+import { wordlist as BIP39_ENGLISH } from '@scure/bip39/wordlists/english.js';
 import { randomBytes } from './cryptoEngine';
 import { SecurityError } from './securityTypes';
 
@@ -42,30 +43,8 @@ export const DEFAULT_GENERATOR_OPTIONS: PasswordGeneratorOptions = {
   addNumberToPassphrase: true,
 };
 
-/** Compact curated EFF-inspired memorable word list (no offensive/ambiguous words). */
-const PASSPHRASE_WORDS: readonly string[] = [
-  'anchor', 'aurora', 'bamboo', 'beacon', 'breeze', 'bridge', 'canyon', 'carbon',
-  'cascade', 'cedar', 'cipher', 'citadel', 'clover', 'cobalt', 'comet', 'compass',
-  'copper', 'coral', 'cosmos', 'crater', 'crimson', 'crystal', 'cyclone', 'dawn',
-  'delta', 'desert', 'dolphin', 'dragon', 'drift', 'echo', 'ember', 'emerald',
-  'falcon', 'fjord', 'flame', 'forest', 'forge', 'fossil', 'galaxy', 'garden',
-  'garnet', 'geyser', 'glacier', 'granite', 'gravity', 'grove', 'harbor', 'hawk',
-  'horizon', 'indigo', 'island', 'ivory', 'jasper', 'jungle', 'kernel', 'lagoon',
-  'lantern', 'lapis', 'laurel', 'legend', 'lichen', 'lotus', 'lunar', 'magnet',
-  'mango', 'maple', 'marble', 'meadow', 'meteor', 'mirror', 'monarch', 'monsoon',
-  'mosaic', 'nebula', 'nectar', 'nickel', 'nimbus', 'nomad', 'oasis', 'obsidian',
-  'ocean', 'olive', 'onyx', 'opal', 'oracle', 'orbit', 'orchid', 'osprey',
-  'oxygen', 'palace', 'panther', 'papaya', 'pebble', 'pepper', 'photon', 'pine',
-  'planet', 'plasma', 'pocket', 'prism', 'pulsar', 'puzzle', 'quartz', 'quasar',
-  'radar', 'raven', 'redwood', 'reef', 'relic', 'rhythm', 'ridge', 'ripple',
-  'river', 'rocket', 'saffron', 'sapphire', 'saturn', 'shadow', 'shield', 'sierra',
-  'signal', 'silver', 'solstice', 'sonar', 'sparrow', 'sphere', 'spiral', 'spruce',
-  'starlight', 'storm', 'stream', 'summit', 'sunset', 'symbol', 'tango', 'temple',
-  'terra', 'thistle', 'thunder', 'tiger', 'timber', 'topaz', 'torrent', 'tropic',
-  'tundra', 'turbo', 'umber', 'utopia', 'valley', 'velvet', 'vector', 'vertex',
-  'vessel', 'violet', 'voyage', 'walnut', 'whisper', 'willow', 'winter', 'wonder',
-  'zenith', 'zephyr',
-];
+/** 2,048-word audited BIP-39 English list (~11 bits/word vs ~7.3 for small lists; zero extra bundle cost). */
+const PASSPHRASE_WORDS: readonly string[] = BIP39_ENGLISH;
 
 /**
  * Unbiased uniform random integer in [0, maxExclusive) using CSPRNG rejection sampling.

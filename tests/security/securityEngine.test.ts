@@ -39,12 +39,15 @@ import {
   unwrapDekWithRecoveryKey,
   unwrapDekWithRecoveryPhrase,
   utf8ToBytes,
+  validateEncryptedBackupArchive,
   validateRecoveryCode,
   validateRecoveryPhrase,
   wrapDekForNewDevice,
   wrapDekWithRecoveryCode,
   zeroBytes,
 } from '../../src/security';
+import { deriveMasterKek } from '../../src/security/masterPassword';
+import { estimatePasswordStrength } from '../../src/security/passwordAudit';
 
 describe('LOXVLT Local Security Engine', () => {
   it('encrypts and decrypts payloads with AES-256-GCM and unique IVs', async () => {
@@ -397,7 +400,70 @@ describe('LOXVLT Local Security Engine', () => {
     expect(dec.senderLabel).toBe('Biplab Ghosh');
     expect(dec.items).toHaveLength(1);
     expect(dec.items[0].password).toBe('Shared!Strong#Pass99');
+    expect(dec.expiresAt).toBeTruthy();
 
     await expect(decryptSharedCredentials(token, 'WRONG-CODE-1234')).rejects.toThrow();
+  });
+
+  it('enforces security hardening bounds across KDF, sharing, pairing, audit, and backups', async () => {
+    // 1. KDF downgrade and DoS bounds
+    await expect(
+      deriveMasterKek('Strong!Pass#2026', 'AAAAAAAAAAAAAAAAAAAAAA', {
+        ...CONSTRAINED_ARGON2_PARAMS,
+        iterations: 1,
+      })
+    ).rejects.toThrow(/iteration/i);
+    await expect(
+      deriveMasterKek('Strong!Pass#2026', 'AAAAAAAAAAAAAAAAAAAAAA', {
+        ...CONSTRAINED_ARGON2_PARAMS,
+        memoryKiB: 999_999,
+      })
+    ).rejects.toThrow(/safe limit/i);
+
+    // 2. Weak sharing passphrase rejected
+    await expect(
+      encryptSharedCredentials([{ serviceName: 'X', password: 'abc' }], 'short6')
+    ).rejects.toThrow(/at least 10/i);
+
+    // 3. Share envelope DoS iteration cap rejected before running PBKDF2
+    const dosToken = bytesToBase64Url(
+      utf8ToBytes(JSON.stringify({ v: 1, s: 'AA', iv: 'AA', ct: 'AA', i: 99_999_999 }))
+    );
+    await expect(decryptSharedCredentials(dosToken, 'ANY-VALID-PASS')).rejects.toThrow(
+      /tampered/i
+    );
+
+    // 4. Pairing QR max lifetime enforced (>5 min rejected)
+    const pair = await generateEcdhKeyPair();
+    const validQr = createPairingQrPayload('dev-1', 'Pixel 9', pair.publicKeySpki);
+    const farFutureQr = {
+      ...validQr,
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+    };
+    expect(() => parseAndValidatePairingQr(serializePairingQr(farFutureQr))).toThrow(/5-minute/i);
+
+    // 5. Pattern-aware password audit penalizes common predictable passwords
+    expect(estimatePasswordStrength('Password123!').score).toBeLessThan(3);
+    expect(estimatePasswordStrength('aaaaaaaaaaaa').score).toBe(1);
+    expect(estimatePasswordStrength('xK9#vQ2!mN7$zP4@').score).toBe(4);
+
+    // 6. Backup validator rejects unsafe KDF parameters
+    expect(() =>
+      validateEncryptedBackupArchive(
+        JSON.stringify({
+          format: 'loxvlt-encrypted-backup',
+          version: 1,
+          vault: {
+            vaultId: 'v1',
+            kdfSalt: 'salt',
+            kdfParameters: { ...CONSTRAINED_ARGON2_PARAMS, memoryKiB: 1024 },
+            wrappedDekByMaster: { ct: 'a', iv: 'b' },
+            wrappedDekByRecovery: {},
+          },
+          categories: [],
+          credentials: [],
+        })
+      )
+    ).toThrow(/INVALID|unsafe|corrupted/i);
   });
 });

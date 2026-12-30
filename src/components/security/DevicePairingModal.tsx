@@ -73,10 +73,11 @@ export const DevicePairingModal: React.FC<{ open: boolean; onClose: () => void }
     setBusy(true);
     try {
       const qr = parseAndValidatePairingQr(scannedInput.trim());
+      const fromDeviceId = preferences.deviceId || generateUuid();
       const { envelope, sasCode: computedSas } = await wrapDekForNewDevice(
         dek,
         vaultBundle.vaultId,
-        preferences.deviceId ?? 'primary-device',
+        fromDeviceId,
         qr
       );
       await saveDevicePairingEnvelope({
@@ -84,6 +85,7 @@ export const DevicePairingModal: React.FC<{ open: boolean; onClose: () => void }
         vaultId: vaultBundle.vaultId,
         targetDeviceId: qr.deviceId,
         targetDeviceName: qr.deviceName,
+        targetPlatform: /android/i.test(qr.deviceName) ? 'android' : 'web',
         targetPubKey: qr.devicePubKey,
         nonce: qr.nonce,
         envelope,

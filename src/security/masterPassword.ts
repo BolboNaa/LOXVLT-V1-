@@ -261,8 +261,32 @@ export async function deriveMasterKek(
   if (params.algorithm !== 'argon2id') {
     throw new SecurityError('UNSUPPORTED_KDF', `Unsupported KDF algorithm: ${params.algorithm}`);
   }
-  if (params.memoryKiB < CONSTRAINED_ARGON2_PARAMS.memoryKiB) {
+  if (params.version !== 19) {
+    throw new SecurityError('UNSUPPORTED_KDF', `Unsupported Argon2id version: ${params.version}`);
+  }
+  if (
+    !Number.isInteger(params.memoryKiB) ||
+    params.memoryKiB < CONSTRAINED_ARGON2_PARAMS.memoryKiB
+  ) {
     throw new SecurityError('WEAK_KDF_PARAMS', 'Argon2id memory parameter below OWASP minimum.');
+  }
+  if (params.memoryKiB > 262_144) {
+    throw new SecurityError('UNSAFE_KDF_PARAMS', 'Argon2id memory parameter exceeds safe limit.');
+  }
+  if (!Number.isInteger(params.iterations) || params.iterations < 2 || params.iterations > 16) {
+    throw new SecurityError(
+      'UNSAFE_KDF_PARAMS',
+      'Argon2id iteration count is outside safe bounds (2–16).'
+    );
+  }
+  if (!Number.isInteger(params.parallelism) || params.parallelism < 1 || params.parallelism > 4) {
+    throw new SecurityError(
+      'UNSAFE_KDF_PARAMS',
+      'Argon2id parallelism is outside safe bounds (1–4).'
+    );
+  }
+  if (!Number.isInteger(params.hashBytes) || params.hashBytes !== 32) {
+    throw new SecurityError('UNSAFE_KDF_PARAMS', 'Argon2id output length must be 32 bytes.');
   }
 
   const salt = base64UrlToBytes(saltBase64Url);

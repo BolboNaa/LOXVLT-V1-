@@ -172,6 +172,7 @@ interface LoxvltContextValue {
   refreshDevices: () => Promise<void>;
   revokeDevice: (deviceId: string) => Promise<void>;
   exportDekForPairing: () => Uint8Array | null;
+  verifyMasterPassword: (password: string) => Promise<boolean>;
   deleteAccountPermanently: (
     masterPassword: string,
     onProgress?: (label: string) => void
@@ -224,6 +225,7 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   } | null>(null);
   const [pendingSharedCount, setPendingSharedCount] = useState(0);
   const inactivityTimerRef = useRef<number | null>(null);
+  const lastHiddenAtRef = useRef<number | null>(null);
 
   const showToast = useCallback((text: string, tone: ToastMessage['tone'] = 'info') => {
     const id = generateUuid();
@@ -328,21 +330,45 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
   }, [resetInactivityTimer, stage]);
 
-  // Lock on background / visibility change
+  // Lock on background / visibility change (wall-clock aware so OS timer throttling cannot bypass lock)
   useEffect(() => {
-    if (!preferences.lockOnBackground || stage !== 'unlocked') return;
-    const onVisibility = () => {
-      if (document.hidden && preferences.autoLockMinutes === 0) {
+    if (!preferences.lockOnBackground || stage !== 'unlocked') {
+      lastHiddenAtRef.current = null;
+      return;
+    }
+    const handleHidden = () => {
+      if (preferences.autoLockMinutes === 0) {
+        lastHiddenAtRef.current = null;
         lockVault();
+        return;
       }
+      if (lastHiddenAtRef.current === null) {
+        lastHiddenAtRef.current = Date.now();
+      }
+    };
+    const handleVisible = () => {
+      const hiddenAt = lastHiddenAtRef.current;
+      lastHiddenAtRef.current = null;
+      if (hiddenAt !== null) {
+        const elapsedMs = Date.now() - hiddenAt;
+        const limitMs = Math.max(0, preferences.autoLockMinutes) * 60_000;
+        if (elapsedMs >= limitMs) {
+          lockVault();
+          return;
+        }
+      }
+      resetInactivityTimer();
+    };
+    const onVisibility = () => {
+      if (document.hidden) handleHidden();
+      else handleVisible();
     };
     document.addEventListener('visibilitychange', onVisibility);
     let removeCap: (() => void) | undefined;
     if (Capacitor.isNativePlatform()) {
       void CapApp.addListener('appStateChange', ({ isActive }) => {
-        if (!isActive && preferences.autoLockMinutes === 0) {
-          lockVault();
-        }
+        if (!isActive) handleHidden();
+        else handleVisible();
       }).then((handle) => {
         removeCap = () => void handle.remove();
       });
@@ -351,7 +377,7 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       document.removeEventListener('visibilitychange', onVisibility);
       removeCap?.();
     };
-  }, [lockVault, preferences.autoLockMinutes, preferences.lockOnBackground, stage]);
+  }, [lockVault, preferences.autoLockMinutes, preferences.lockOnBackground, resetInactivityTimer, stage]);
 
   const decryptAndLoadVault = useCallback(
     async (
@@ -1270,9 +1296,14 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const revokeDevice = useCallback(
     async (deviceId: string) => {
       if (!user) return;
-      await revokeTrustedDevice(user.id, deviceId);
+      const { edgeRevoked } = await revokeTrustedDevice(user.id, deviceId);
       await refreshDevices();
-      showToast('Device revoked. Previously cached offline data cannot be erased remotely.', 'info');
+      showToast(
+        edgeRevoked
+          ? 'Device revoked. Previously cached offline data cannot be erased remotely.'
+          : 'Device marked revoked in vault records. Note: full remote session invalidation requires the revoke-device Edge Function.',
+        'info'
+      );
     },
     [refreshDevices, showToast, user]
   );
@@ -1281,6 +1312,26 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!dekRef.current) return null;
     return new Uint8Array(dekRef.current);
   }, []);
+
+  const verifyMasterPassword = useCallback(
+    async (password: string): Promise<boolean> => {
+      if (!vaultBundle || !password) return false;
+      try {
+        const verifiedDek = await unwrapDekWithMasterPassword(
+          vaultBundle.wrappedDekByMaster,
+          vaultBundle.vaultId,
+          password,
+          vaultBundle.kdfSalt,
+          vaultBundle.kdfParameters
+        );
+        zeroBytes(verifiedDek);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [vaultBundle]
+  );
 
   const deleteAccountPermanently = useCallback(
     async (masterPassword: string, onProgress?: (label: string) => void) => {
@@ -1392,6 +1443,7 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     refreshDevices,
     revokeDevice,
     exportDekForPairing,
+    verifyMasterPassword,
     deleteAccountPermanently,
   };
 

@@ -94,8 +94,11 @@ export async function listTrustedDevices(vaultId: string): Promise<TrustedDevice
   return (data as RemoteDeviceRow[]).map(mapRow);
 }
 
-export async function revokeTrustedDevice(userId: string, deviceId: string): Promise<void> {
-  if (!isSupabaseConfigured) return;
+export async function revokeTrustedDevice(
+  userId: string,
+  deviceId: string
+): Promise<{ edgeRevoked: boolean }> {
+  if (!isSupabaseConfigured) return { edgeRevoked: false };
   const sb = getSupabase();
   const { error } = await sb
     .from('trusted_devices')
@@ -103,14 +106,22 @@ export async function revokeTrustedDevice(userId: string, deviceId: string): Pro
       pairing_status: 'revoked',
       revoked_at: new Date().toISOString(),
       device_key_envelope: null,
+      pairing_nonce: null,
     })
     .eq('id', deviceId)
     .eq('user_id', userId);
 
   if (error) throw new Error(`Failed to revoke device: ${error.message}`);
 
-  // Also invoke Edge Function to clear sessions if deployed
-  await sb.functions.invoke('revoke-device', { body: { deviceId } }).catch(() => undefined);
+  // Also invoke Edge Function for authoritative revocation checks if deployed
+  let edgeRevoked = false;
+  try {
+    const res = await sb.functions.invoke('revoke-device', { body: { deviceId } });
+    edgeRevoked = !res.error;
+  } catch {
+    edgeRevoked = false;
+  }
+  return { edgeRevoked };
 }
 
 export async function saveDevicePairingEnvelope(params: {
@@ -118,6 +129,7 @@ export async function saveDevicePairingEnvelope(params: {
   vaultId: string;
   targetDeviceId: string;
   targetDeviceName: string;
+  targetPlatform?: 'android' | 'web' | 'desktop';
   targetPubKey: string;
   nonce: string;
   envelope: DeviceKeyEnvelope;
@@ -130,7 +142,7 @@ export async function saveDevicePairingEnvelope(params: {
       vault_id: params.vaultId,
       user_id: params.userId,
       device_name: params.targetDeviceName,
-      platform: 'android',
+      platform: params.targetPlatform ?? 'android',
       device_public_key: params.targetPubKey,
       device_key_envelope: params.envelope,
       pairing_status: 'trusted',
@@ -159,11 +171,17 @@ export async function requestRemoteAccountDeletion(): Promise<{ deletedViaEdge: 
   const { data: userData } = await sb.auth.getUser();
   const uid = userData.user?.id;
   if (uid) {
-    await sb.from('encrypted_credentials').delete().eq('user_id', uid);
-    await sb.from('encrypted_categories').delete().eq('user_id', uid);
-    await sb.from('trusted_devices').delete().eq('user_id', uid);
-    await sb.from('vaults').delete().eq('user_id', uid);
-    await sb.from('profiles').delete().eq('id', uid);
+    const deleteResults = await Promise.all([
+      sb.from('encrypted_credentials').delete().eq('user_id', uid),
+      sb.from('encrypted_categories').delete().eq('user_id', uid),
+      sb.from('trusted_devices').delete().eq('user_id', uid),
+      sb.from('vaults').delete().eq('user_id', uid),
+      sb.from('profiles').delete().eq('id', uid),
+    ]);
+    const firstErr = deleteResults.find((r) => r.error)?.error;
+    if (firstErr) {
+      throw new Error(`Could not delete all cloud vault records: ${firstErr.message}`);
+    }
   }
   return { deletedViaEdge: false };
 }

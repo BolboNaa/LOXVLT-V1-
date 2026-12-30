@@ -4,13 +4,31 @@
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://bolbonaa.github.io',
+  'https://localhost',
+  'capacitor://localhost',
+  'http://localhost:5173',
+];
+
+function getCorsHeaders(req: Request): Record<string, string> {
+  const configured = Deno.env.get('ALLOWED_ORIGINS');
+  const allowlist = configured
+    ? configured.split(',').map((s) => s.trim()).filter(Boolean)
+    : DEFAULT_ALLOWED_ORIGINS;
+  const origin = req.headers.get('Origin') ?? '';
+  const matched = allowlist.includes(origin) ? origin : allowlist[0];
+  return {
+    'Access-Control-Allow-Origin': matched,
+    Vary: 'Origin',
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  };
+}
 
 Deno.serve(async (req: Request) => {
+  const corsHeaders = getCorsHeaders(req);
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') {
     return new Response(JSON.stringify({ error: 'Method not allowed' }), {
@@ -29,8 +47,8 @@ Deno.serve(async (req: Request) => {
     }
 
     const { deviceId } = (await req.json()) as { deviceId?: string };
-    if (!deviceId) {
-      return new Response(JSON.stringify({ error: 'deviceId is required' }), {
+    if (!deviceId || !UUID_REGEX.test(deviceId)) {
+      return new Response(JSON.stringify({ error: 'Valid deviceId UUID is required' }), {
         status: 400,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
@@ -58,7 +76,7 @@ Deno.serve(async (req: Request) => {
       auth: { persistSession: false },
     });
 
-    const { error } = await admin
+    const { data, error } = await admin
       .from('trusted_devices')
       .update({
         pairing_status: 'revoked',
@@ -67,11 +85,19 @@ Deno.serve(async (req: Request) => {
         pairing_nonce: null,
       })
       .eq('id', deviceId)
-      .eq('user_id', user.id);
+      .eq('user_id', user.id)
+      .select('id')
+      .maybeSingle();
 
     if (error) {
       return new Response(JSON.stringify({ error: error.message }), {
         status: 500,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    if (!data) {
+      return new Response(JSON.stringify({ error: 'Device not found' }), {
+        status: 404,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }

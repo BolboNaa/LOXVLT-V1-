@@ -82,8 +82,8 @@ export const ShareCredentialsModal: React.FC<ShareCredentialsModalProps> = ({
       setError('Select at least one credential to share.');
       return;
     }
-    if (passcode.trim().length < 6) {
-      setError('Use a sharing passcode of at least 6 characters.');
+    if (passcode.trim().length < 10) {
+      setError('Use a sharing passcode of at least 10 characters (or keep the generated code).');
       return;
     }
     setBusy(true);
@@ -137,7 +137,7 @@ export const ShareCredentialsModal: React.FC<ShareCredentialsModalProps> = ({
       [
         `I shared ${selectedIds.length} encrypted credential(s) with you via LOXVLT.`,
         '',
-        'Open this encrypted link to unlock them locally (you can also create a free LOXVLT account to save them):',
+        'Open this encrypted link to unlock them locally (expires in 7 days; you can also create a free LOXVLT account to save them):',
         shareUrl,
         '',
         'NOTE: For security, I will send the decryption passcode separately (via SMS/WhatsApp/call).',
@@ -145,7 +145,7 @@ export const ShareCredentialsModal: React.FC<ShareCredentialsModalProps> = ({
       ].join('\n')
     );
     const to = encodeURIComponent(recipientEmail.trim());
-    window.open(`mailto:${to}?subject=${subject}&body=${body}`, '_blank');
+    window.open(`mailto:${to}?subject=${subject}&body=${body}`, '_blank', 'noopener,noreferrer');
   };
 
   const handleNativeShare = async () => {

@@ -49,7 +49,12 @@ export function serializePairingQr(payload: PairingQrPayload): string {
   return JSON.stringify(payload);
 }
 
+const PAIRING_MAX_TTL_MS = 5 * 60 * 1000; // Reject QRs claiming >5 min lifetime
+
 export function parseAndValidatePairingQr(raw: string): PairingQrPayload {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 4096) {
+    throw new SecurityError('INVALID_PAIRING_QR', 'Pairing QR payload size is invalid.');
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -58,20 +63,40 @@ export function parseAndValidatePairingQr(raw: string): PairingQrPayload {
   }
   const p = parsed as Partial<PairingQrPayload>;
   if (
+    !p ||
     p.v !== 1 ||
+    typeof p.sessionId !== 'string' ||
+    typeof p.deviceId !== 'string' ||
+    typeof p.devicePubKey !== 'string' ||
+    typeof p.nonce !== 'string' ||
+    typeof p.expiresAt !== 'string' ||
     !p.sessionId ||
     !p.deviceId ||
-    !p.devicePubKey ||
-    !p.nonce ||
-    !p.expiresAt
+    p.devicePubKey.length < 40 ||
+    p.nonce.length < 16
   ) {
-    throw new SecurityError('INVALID_PAIRING_QR', 'Pairing QR code is missing required fields.');
+    throw new SecurityError('INVALID_PAIRING_QR', 'Pairing QR code is missing or has invalid fields.');
   }
   const expires = Date.parse(p.expiresAt);
-  if (Number.isNaN(expires) || expires < Date.now()) {
+  const now = Date.now();
+  if (Number.isNaN(expires) || expires < now) {
     throw new SecurityError('PAIRING_EXPIRED', 'This pairing QR code has expired. Generate a new one.');
   }
-  return p as PairingQrPayload;
+  if (expires > now + PAIRING_MAX_TTL_MS) {
+    throw new SecurityError(
+      'INVALID_PAIRING_QR',
+      'Pairing QR lifetime exceeds the safe 5-minute window.'
+    );
+  }
+  return {
+    v: 1,
+    sessionId: p.sessionId.slice(0, 128),
+    deviceId: p.deviceId.slice(0, 128),
+    deviceName: (typeof p.deviceName === 'string' && p.deviceName.trim() ? p.deviceName : 'New Device').slice(0, 64),
+    devicePubKey: p.devicePubKey,
+    nonce: p.nonce,
+    expiresAt: p.expiresAt,
+  };
 }
 
 /**

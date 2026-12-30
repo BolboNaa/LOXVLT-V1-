@@ -14,13 +14,30 @@
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://bolbonaa.github.io',
+  'https://localhost',
+  'capacitor://localhost',
+  'http://localhost:5173',
+];
+
+function getCorsHeaders(req: Request): Record<string, string> {
+  const configured = Deno.env.get('ALLOWED_ORIGINS');
+  const allowlist = configured
+    ? configured.split(',').map((s) => s.trim()).filter(Boolean)
+    : DEFAULT_ALLOWED_ORIGINS;
+  const origin = req.headers.get('Origin') ?? '';
+  const matched = allowlist.includes(origin) ? origin : allowlist[0];
+  return {
+    'Access-Control-Allow-Origin': matched,
+    Vary: 'Origin',
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  };
+}
 
 Deno.serve(async (req: Request) => {
+  const corsHeaders = getCorsHeaders(req);
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -64,13 +81,26 @@ Deno.serve(async (req: Request) => {
       auth: { persistSession: false },
     });
 
-    // Explicitly delete all cloud vault artifacts before deleting auth identity
+    // Explicitly delete all cloud vault artifacts and verify each delete succeeds
     const uid = user.id;
-    await admin.from('encrypted_credentials').delete().eq('user_id', uid);
-    await admin.from('encrypted_categories').delete().eq('user_id', uid);
-    await admin.from('trusted_devices').delete().eq('user_id', uid);
-    await admin.from('vaults').delete().eq('user_id', uid);
-    await admin.from('profiles').delete().eq('id', uid);
+    const steps = [
+      { table: 'encrypted_credentials', res: await admin.from('encrypted_credentials').delete().eq('user_id', uid) },
+      { table: 'encrypted_categories', res: await admin.from('encrypted_categories').delete().eq('user_id', uid) },
+      { table: 'trusted_devices', res: await admin.from('trusted_devices').delete().eq('user_id', uid) },
+      { table: 'vaults', res: await admin.from('vaults').delete().eq('user_id', uid) },
+      { table: 'profiles', res: await admin.from('profiles').delete().eq('id', uid) },
+    ];
+    for (const step of steps) {
+      if (step.res.error) {
+        return new Response(
+          JSON.stringify({ error: `Failed to delete ${step.table}: ${step.res.error.message}` }),
+          {
+            status: 500,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          }
+        );
+      }
+    }
 
     // Revoke all refresh tokens & delete Supabase Auth user
     const { error: deleteErr } = await admin.auth.admin.deleteUser(uid, false);

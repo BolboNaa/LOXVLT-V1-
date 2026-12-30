@@ -2,7 +2,7 @@
  * Zero-knowledge selective credential sharing via end-to-end encrypted URL fragment (`#share=...`).
  *
  * SECURITY PROPERTIES:
- *   - Uses Web Crypto PBKDF2-SHA256 (310,000 iterations, random 16-byte salt) -> AES-256-GCM.
+ *   - Uses Web Crypto PBKDF2-SHA256 (600,000 iterations, random 16-byte salt) -> AES-256-GCM.
  *   - Ciphertext travels strictly inside the URL `#share=` fragment, which browsers NEVER send
  *     to HTTP servers (GitHub Pages / Supabase / logs never receive the encrypted blob).
  *   - Sender shares the decryption passphrase through a SEPARATE channel (e.g. SMS / phone call).
@@ -20,7 +20,12 @@ import {
 import { zeroBytes } from './secureMemory';
 
 const SHARE_VERSION = 1;
-const SHARE_PBKDF2_ITERS = 310000;
+const SHARE_PBKDF2_ITERS = 600_000;
+const SHARE_MIN_PBKDF2_ITERS = 100_000; // Backward-compatible floor for older links
+const SHARE_MAX_PBKDF2_ITERS = 1_500_000; // CPU DoS protection cap
+const SHARE_MAX_TOKEN_CHARS = 65_536;
+const SHARE_DEFAULT_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const SHARE_MIN_PASSPHRASE_LENGTH = 10;
 const SHARE_SALT_BYTES = 16;
 const SHARE_IV_BYTES = 12;
 const SHARE_AAD = utf8ToBytes('loxvlt:share:v1');
@@ -37,6 +42,7 @@ export interface SharedCredentialItem {
 export interface SharedBundlePayload {
   v: 1;
   createdAt: string;
+  expiresAt?: string;
   senderLabel?: string;
   items: SharedCredentialItem[];
 }
@@ -110,13 +116,18 @@ export async function encryptSharedCredentials(
   if (items.length === 0) {
     throw new SecurityError('EMPTY_SHARE', 'Select at least one credential to share.');
   }
-  if (!passphrase || passphrase.trim().length < 6) {
-    throw new SecurityError('WEAK_SHARE_KEY', 'Use a sharing passphrase of at least 6 characters.');
+  if (!passphrase || passphrase.trim().length < SHARE_MIN_PASSPHRASE_LENGTH) {
+    throw new SecurityError(
+      'WEAK_SHARE_KEY',
+      `Use a sharing passphrase of at least ${SHARE_MIN_PASSPHRASE_LENGTH} characters (or keep the generated code).`
+    );
   }
 
+  const now = Date.now();
   const payload: SharedBundlePayload = {
     v: SHARE_VERSION,
-    createdAt: new Date().toISOString(),
+    createdAt: new Date(now).toISOString(),
+    expiresAt: new Date(now + SHARE_DEFAULT_TTL_MS).toISOString(),
     senderLabel: senderLabel?.trim() || undefined,
     items,
   };
@@ -158,8 +169,12 @@ export async function decryptSharedCredentials(
   token: string,
   passphrase: string
 ): Promise<SharedBundlePayload> {
-  if (!token?.trim()) {
+  const trimmedToken = token?.trim() ?? '';
+  if (!trimmedToken) {
     throw new SecurityError('INVALID_SHARE_LINK', 'Share link is empty or incomplete.');
+  }
+  if (trimmedToken.length > SHARE_MAX_TOKEN_CHARS) {
+    throw new SecurityError('INVALID_SHARE_LINK', 'Share link exceeds the maximum safe size.');
   }
   if (!passphrase?.trim()) {
     throw new SecurityError('EMPTY_SHARE_KEY', 'Enter the sharing passphrase to decrypt.');
@@ -167,13 +182,24 @@ export async function decryptSharedCredentials(
 
   let env: EncryptedShareEnvelope;
   try {
-    const json = bytesToUtf8(base64UrlToBytes(token.trim()));
+    const json = bytesToUtf8(base64UrlToBytes(trimmedToken));
     env = JSON.parse(json) as EncryptedShareEnvelope;
   } catch {
     throw new SecurityError('INVALID_SHARE_LINK', 'This share link is corrupted or invalid.');
   }
 
-  if (env.v !== SHARE_VERSION || !env.s || !env.iv || !env.ct || !env.i || env.i < 100000) {
+  if (
+    env.v !== SHARE_VERSION ||
+    typeof env.s !== 'string' ||
+    typeof env.iv !== 'string' ||
+    typeof env.ct !== 'string' ||
+    !env.s ||
+    !env.iv ||
+    !env.ct ||
+    !Number.isInteger(env.i) ||
+    env.i < SHARE_MIN_PBKDF2_ITERS ||
+    env.i > SHARE_MAX_PBKDF2_ITERS
+  ) {
     throw new SecurityError('INVALID_SHARE_LINK', 'Unsupported or tampered share envelope.');
   }
 
@@ -195,6 +221,15 @@ export async function decryptSharedCredentials(
     const parsed = JSON.parse(bytesToUtf8(new Uint8Array(plainBuffer))) as SharedBundlePayload;
     if (!parsed || !Array.isArray(parsed.items)) {
       throw new SecurityError('INVALID_SHARE_PAYLOAD', 'Decrypted share payload is invalid.');
+    }
+    if (parsed.expiresAt) {
+      const expMs = Date.parse(parsed.expiresAt);
+      if (!Number.isNaN(expMs) && expMs < Date.now()) {
+        throw new SecurityError(
+          'SHARE_EXPIRED',
+          'This shared link has expired. Ask the sender to generate a fresh link.'
+        );
+      }
     }
     return parsed;
   } catch (err) {

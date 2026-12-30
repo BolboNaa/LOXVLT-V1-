@@ -30,6 +30,7 @@ export const ViewCredential: React.FC<ViewCredentialProps> = ({ record, onClose,
     deleteCredential,
     toggleFavourite,
     unlockWithBiometrics,
+    verifyMasterPassword,
     hasLocalBiometricWrap,
     showToast,
   } = useLoxvlt();
@@ -37,6 +38,10 @@ export const ViewCredential: React.FC<ViewCredentialProps> = ({ record, onClose,
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [hideCountdown, setHideCountdown] = useState<number | null>(null);
   const [favPending, setFavPending] = useState(false);
+  const [reauthOpen, setReauthOpen] = useState(false);
+  const [reauthPwd, setReauthPwd] = useState('');
+  const [reauthBusy, setReauthBusy] = useState(false);
+  const [reauthErr, setReauthErr] = useState<string | null>(null);
 
   const liveRecord = record ? (credentials.find((c) => c.id === record.id) ?? record) : null;
 
@@ -44,6 +49,9 @@ export const ViewCredential: React.FC<ViewCredentialProps> = ({ record, onClose,
     setRevealed(false);
     setConfirmDelete(false);
     setHideCountdown(null);
+    setReauthOpen(false);
+    setReauthPwd('');
+    setReauthErr(null);
   }, [record?.id]);
 
   // Auto re-hide revealed password after configurable interval
@@ -69,6 +77,17 @@ export const ViewCredential: React.FC<ViewCredentialProps> = ({ record, onClose,
 
   const activeRecord = liveRecord;
   const category = categories.find((c) => c.id === activeRecord.data.categoryId);
+  const safeWebsiteUrl = (() => {
+    const raw = activeRecord.data.websiteUrl?.trim();
+    if (!raw) return null;
+    try {
+      const candidate = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+      const parsed = new URL(candidate);
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : null;
+    } catch {
+      return null;
+    }
+  })();
   const formattedDate = (() => {
     const d = new Date(activeRecord.data.lastPasswordChangedAt || activeRecord.data.createdAt);
     return Number.isNaN(d.getTime())
@@ -81,14 +100,47 @@ export const ViewCredential: React.FC<ViewCredentialProps> = ({ record, onClose,
       setRevealed(false);
       return;
     }
-    if (preferences.requireReauthToReveal && hasLocalBiometricWrap) {
-      const ok = await unlockWithBiometrics();
-      if (!ok) {
-        showToast('Authentication required to reveal password.', 'error');
+    if (preferences.requireReauthToReveal) {
+      if (hasLocalBiometricWrap) {
+        const ok = await unlockWithBiometrics();
+        if (!ok) {
+          showToast('Authentication required to reveal password.', 'error');
+          return;
+        }
+        setRevealed(true);
         return;
       }
+      // Fail closed: require Master Password when biometrics are unavailable
+      setReauthErr(null);
+      setReauthPwd('');
+      setReauthOpen(true);
+      return;
     }
     setRevealed(true);
+  };
+
+  const handleReauthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setReauthErr(null);
+    if (!reauthPwd) {
+      setReauthErr('Enter your Master Password.');
+      return;
+    }
+    setReauthBusy(true);
+    try {
+      const ok = await verifyMasterPassword(reauthPwd);
+      if (!ok) {
+        setReauthErr('Incorrect Master Password.');
+        return;
+      }
+      setReauthOpen(false);
+      setReauthPwd('');
+      setRevealed(true);
+    } catch (err) {
+      setReauthErr(err instanceof Error ? err.message : 'Verification failed.');
+    } finally {
+      setReauthBusy(false);
+    }
   };
 
   const handleToggleFav = async () => {
@@ -137,13 +189,9 @@ export const ViewCredential: React.FC<ViewCredentialProps> = ({ record, onClose,
                 {category.data.name}
               </span>
             )}
-            {activeRecord.data.websiteUrl && (
+            {safeWebsiteUrl && (
               <a
-                href={
-                  /^https?:\/\//i.test(activeRecord.data.websiteUrl)
-                    ? activeRecord.data.websiteUrl
-                    : `https://${activeRecord.data.websiteUrl}`
-                }
+                href={safeWebsiteUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex items-center gap-1 text-xs text-cyan-400 hover:underline mt-1 truncate"
@@ -299,6 +347,41 @@ export const ViewCredential: React.FC<ViewCredentialProps> = ({ record, onClose,
               </button>
             </div>
           </div>
+        )}
+        {reauthOpen && (
+          <form
+            onSubmit={(e) => void handleReauthSubmit(e)}
+            className="rounded-2xl border border-cyan-500/40 bg-cyan-500/10 p-3.5 space-y-2.5"
+          >
+            <div className="text-xs font-semibold text-cyan-200">
+              Confirm your Master Password to reveal this password
+            </div>
+            {reauthErr && <div className="text-[11px] text-rose-300">{reauthErr}</div>}
+            <input
+              type="password"
+              autoFocus
+              className="lox-input text-xs"
+              placeholder="Master Password"
+              value={reauthPwd}
+              onChange={(e) => setReauthPwd(e.target.value)}
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setReauthOpen(false);
+                  setReauthPwd('');
+                  setReauthErr(null);
+                }}
+                className="lox-btn-ghost text-xs"
+              >
+                Cancel
+              </button>
+              <button type="submit" disabled={reauthBusy} className="lox-btn-primary text-xs">
+                {reauthBusy ? 'Verifying…' : 'Verify & Reveal'}
+              </button>
+            </div>
+          </form>
         )}
       </div>
     </SheetModal>

@@ -239,7 +239,13 @@ export function buildEncryptedBackupArchive(
   };
 }
 
+const MAX_BACKUP_BYTES = 20 * 1024 * 1024; // 20 MB sanity limit
+const MAX_BACKUP_RECORDS = 25_000;
+
 export function validateEncryptedBackupArchive(raw: string): EncryptedBackupArchive {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > MAX_BACKUP_BYTES) {
+    throw new SecurityError('INVALID_BACKUP', 'Backup file is empty or exceeds safe size limits.');
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -247,16 +253,47 @@ export function validateEncryptedBackupArchive(raw: string): EncryptedBackupArch
     throw new SecurityError('INVALID_BACKUP', 'Backup file is not valid JSON.');
   }
   const obj = parsed as Partial<EncryptedBackupArchive>;
+  const kdf = obj.vault?.kdfParameters;
   if (
     obj.format !== 'loxvlt-encrypted-backup' ||
-    !obj.vault?.vaultId ||
+    obj.version !== 1 ||
+    typeof obj.vault?.vaultId !== 'string' ||
+    typeof obj.vault?.kdfSalt !== 'string' ||
     !obj.vault?.kdfSalt ||
-    !obj.vault?.wrappedDekByMaster ||
+    !kdf ||
+    kdf.algorithm !== 'argon2id' ||
+    kdf.version !== 19 ||
+    !Number.isInteger(kdf.memoryKiB) ||
+    kdf.memoryKiB < 19456 ||
+    kdf.memoryKiB > 262144 ||
+    !Number.isInteger(kdf.iterations) ||
+    kdf.iterations < 2 ||
+    kdf.iterations > 16 ||
+    !Number.isInteger(kdf.parallelism) ||
+    kdf.parallelism < 1 ||
+    kdf.parallelism > 4 ||
+    !Number.isInteger(kdf.hashBytes) ||
+    kdf.hashBytes !== 32 ||
+    !obj.vault?.wrappedDekByMaster?.ct ||
+    !obj.vault?.wrappedDekByMaster?.iv ||
     !obj.vault?.wrappedDekByRecovery ||
     !Array.isArray(obj.credentials) ||
-    !Array.isArray(obj.categories)
+    !Array.isArray(obj.categories) ||
+    obj.credentials.length > MAX_BACKUP_RECORDS ||
+    obj.categories.length > 1000
   ) {
-    throw new SecurityError('INVALID_BACKUP', 'Unrecognized or corrupted LOXVLT backup archive.');
+    throw new SecurityError('INVALID_BACKUP', 'Unrecognized, unsafe, or corrupted LOXVLT backup archive.');
+  }
+  const validRecord = (r: unknown): boolean =>
+    Boolean(
+      r &&
+        typeof r === 'object' &&
+        typeof (r as { id?: unknown }).id === 'string' &&
+        typeof (r as { ciphertext?: unknown }).ciphertext === 'string' &&
+        typeof (r as { iv?: unknown }).iv === 'string'
+    );
+  if (!obj.credentials.every(validRecord) || !obj.categories.every(validRecord)) {
+    throw new SecurityError('INVALID_BACKUP', 'Backup archive contains malformed encrypted records.');
   }
   return obj as EncryptedBackupArchive;
 }

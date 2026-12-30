@@ -282,7 +282,7 @@ export async function saveAndQueueRecord(
   userId: string,
   table: 'encrypted_credentials' | 'encrypted_categories',
   record: EncryptedDbRecord
-): Promise<{ synced: boolean; cachedLocally: boolean }> {
+): Promise<{ synced: boolean; cachedLocally: boolean; syncError?: string }> {
   let cachedLocally = true;
   if (table === 'encrypted_credentials') {
     await putEncryptedCredential(record).catch(() => {
@@ -326,7 +326,9 @@ export async function saveAndQueueRecord(
       NET_TIMEOUT_MS,
       'Cloud sync timed out.'
     );
-    if (error) return { synced: false, cachedLocally };
+    if (error) {
+      return { synced: false, cachedLocally, syncError: error.message };
+    }
     await removePendingSyncMutation(queueId).catch(() => undefined);
     return { synced: true, cachedLocally };
   } catch {

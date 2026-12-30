@@ -22,16 +22,65 @@ export interface PasswordHealth {
   }>;
 }
 
+const COMMON_PASSWORD_PATTERNS = [
+  'password', 'passw0rd', 'p@ssword', 'qwerty', 'asdfgh', 'zxcvbn', '123456',
+  '654321', 'letmein', 'welcome', 'admin', 'monkey', 'dragon', 'master', 'shadow',
+  'iloveyou', 'trustno1', 'sunshine', 'princess', 'football', 'india', 'login',
+  'superman', 'batman', 'secret', 'default', 'changeme', 'abc123',
+];
+
+function hasSequentialRun(str: string, minRun = 4): boolean {
+  const lower = str.toLowerCase();
+  let asc = 1;
+  let desc = 1;
+  for (let i = 1; i < lower.length; i++) {
+    const prev = lower.charCodeAt(i - 1);
+    const curr = lower.charCodeAt(i);
+    if (curr === prev + 1) {
+      asc++;
+      desc = 1;
+    } else if (curr === prev - 1) {
+      desc++;
+      asc = 1;
+    } else {
+      asc = 1;
+      desc = 1;
+    }
+    if (asc >= minRun || desc >= minRun) return true;
+  }
+  return false;
+}
+
 export function estimatePasswordStrength(password: string): {
   score: number; // 0–4
   label: 'Weak' | 'Fair' | 'Strong' | 'Very Strong';
 } {
+  if (!password) return { score: 1, label: 'Weak' };
   let pool = 0;
   if (/[a-z]/.test(password)) pool += 26;
   if (/[A-Z]/.test(password)) pool += 26;
   if (/\d/.test(password)) pool += 10;
   if (/[^A-Za-z0-9]/.test(password)) pool += 28;
-  const entropy = password.length * Math.log2(Math.max(1, pool));
+
+  // Use unique character diversity so "aaaaaaaaaa" does not score as high entropy
+  const uniqueCount = new Set(password).size;
+  const effectiveLength = Math.min(password.length, uniqueCount + (password.length - uniqueCount) * 0.35);
+  let entropy = effectiveLength * Math.log2(Math.max(1, pool));
+
+  const lower = password.toLowerCase();
+  if (COMMON_PASSWORD_PATTERNS.some((p) => lower.includes(p))) {
+    entropy -= 32;
+  }
+  if (/(.)\1{2,}/.test(password)) {
+    entropy -= 14;
+  }
+  if (hasSequentialRun(password, 4)) {
+    entropy -= 14;
+  }
+  if (/(19\d\d|20[0-3]\d)/.test(password)) {
+    entropy -= 8;
+  }
+
   if (entropy >= 75 && password.length >= 12) return { score: 4, label: 'Very Strong' };
   if (entropy >= 55 && password.length >= 10) return { score: 3, label: 'Strong' };
   if (entropy >= 38 && password.length >= 8) return { score: 2, label: 'Fair' };

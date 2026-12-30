@@ -113,16 +113,26 @@ export const Security: React.FC = () => {
     setBreachBusy(true);
     try {
       const results: Record<string, number> = {};
-      for (const cred of credentials.slice(0, 20)) {
-        const count = await checkPasswordBreachKAnonymity(cred.data.password);
+      const seenPasswordCounts = new Map<string, number>();
+      let scanned = 0;
+      for (const cred of credentials) {
+        const pwd = cred.data.password;
+        let count: number;
+        if (seenPasswordCounts.has(pwd)) {
+          count = seenPasswordCounts.get(pwd)!;
+        } else {
+          count = await checkPasswordBreachKAnonymity(pwd);
+          seenPasswordCounts.set(pwd, count);
+        }
         if (count > 0) results[cred.id] = count;
+        scanned++;
       }
       setBreachResults(results);
       const hits = Object.keys(results).length;
       showToast(
         hits === 0
-          ? 'No breached passwords found (checked via k-anonymity).'
-          : `${hits} password(s) appeared in known breaches!`,
+          ? `Scanned all ${scanned} credential(s) — no breached passwords found.`
+          : `Scanned ${scanned} credential(s): ${hits} appeared in known breaches!`,
         hits === 0 ? 'success' : 'error'
       );
     } catch (err) {

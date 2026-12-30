@@ -19,14 +19,16 @@
     <p>LOXVLT encrypts all credentials, usernames, user IDs, website URLs, notes, category names, and generator favorite phrases locally on your device using AES-256-GCM before any cloud synchronization. Your Master Password and 24-word BIP-39 Recovery Phrase are never transmitted to or stored on our servers.</p>
     <h2>Data We Store</h2>
     <ul>
-      <li><strong>Account metadata:</strong> Email address, display name, and authentication tokens managed via Supabase Auth.</li>
-      <li><strong>Encrypted vault blobs:</strong> Opaque AES-256-GCM ciphertext, IVs, Argon2id salt/parameters, and wrapped key envelopes.</li>
+      <li><strong>Account metadata:</strong> Email address, display name, and authentication tokens managed via our cloud auth backend.</li>
+      <li><strong>Encrypted vault blobs:</strong> Opaque AES-256-GCM ciphertext, IVs, Argon2id salt/parameters, and wrapped key envelopes (cached locally in encrypted form for offline access).</li>
       <li><strong>Device metadata:</strong> Device display name, platform, public pairing key, and sync timestamps.</li>
     </ul>
+    <h2>Selective Credential Sharing</h2>
+    <p>When you share credentials, they are encrypted locally on your device using PBKDF2-SHA256 (600,000 iterations) and AES-256-GCM inside the link's <code>#share=</code> fragment, which browsers do not send to web servers. Shared links expire after 7 days by default; always send the sharing passcode through a separate channel.</p>
     <h2>Optional Breach Checking</h2>
     <p>If you explicitly run a breach check, LOXVLT uses the Have I Been Pwned k-anonymity range API. Only the first 5 characters of the SHA-1 hash are sent — your actual password is never transmitted.</p>
-    <h2>No Tracking or Ads</h2>
-    <p>LOXVLT contains no advertising SDKs, behavioral trackers, or third-party analytics accessing your vault.</p>
+    <h2>Fonts &amp; No Tracking</h2>
+    <p>LOXVLT contains no advertising SDKs, behavioral trackers, or third-party analytics accessing your vault. The web app currently loads Inter and JetBrains Mono fonts from Google Fonts.</p>
     <h2>Deletion & Control</h2>
     <p>You may export an encrypted backup or permanently delete your account at any time in <strong>Settings</strong> or via <a href="./account-deletion.html">account deletion instructions</a>.</p>
   </main>

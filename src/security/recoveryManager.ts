@@ -32,6 +32,7 @@ import {
   sha256,
 } from './cryptoEngine';
 import { zeroBytes } from './secureMemory';
+import { secureRandomInt } from './passwordGenerator';
 
 const RECOVERY_INFO = 'loxvlt:recovery-kek:v1';
 const RECOVERY_CODE_PREFIX = 'LV1';
@@ -402,8 +403,7 @@ export async function unwrapDekWithRecoveryKey(
 export function pickVerificationIndices(wordCount = 24, sampleSize = 3): number[] {
   const selected = new Set<number>();
   while (selected.size < Math.min(sampleSize, wordCount)) {
-    const rand = randomBytes(1)[0] % wordCount;
-    selected.add(rand + 1);
+    selected.add(secureRandomInt(wordCount) + 1);
   }
   return Array.from(selected).sort((a, b) => a - b);
 }
@@ -415,14 +415,12 @@ export function buildWordChoices(targetWord: string): string[] {
   const target = targetWord.toLowerCase();
   const options = new Set<string>([target]);
   while (options.size < 4) {
-    const b = randomBytes(2);
-    const idx = ((b[0] << 8) | b[1]) % wordlist.length;
-    options.add(wordlist[idx]);
+    options.add(wordlist[secureRandomInt(wordlist.length)]);
   }
   const arr = Array.from(options);
-  // Fisher-Yates shuffle with CSPRNG
+  // Fisher-Yates shuffle with unbiased CSPRNG
   for (let i = arr.length - 1; i > 0; i--) {
-    const j = randomBytes(1)[0] % (i + 1);
+    const j = secureRandomInt(i + 1);
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
   return arr;

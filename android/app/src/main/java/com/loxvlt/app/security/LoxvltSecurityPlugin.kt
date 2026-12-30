@@ -25,6 +25,19 @@ class LoxvltSecurityPlugin : Plugin() {
         clipboardHelper = ClipboardSecurityHelper(context)
     }
 
+    companion object {
+        private val SAFE_ALIAS_REGEX = Regex("^loxvlt_[a-zA-Z0-9_-]{1,80}$")
+    }
+
+    private fun requireValidAlias(call: PluginCall): String? {
+        val alias = call.getString("alias")
+        if (alias.isNullOrEmpty() || !SAFE_ALIAS_REGEX.matches(alias)) {
+            call.reject("Invalid Keystore alias")
+            return null
+        }
+        return alias
+    }
+
     private fun encodeB64Url(bytes: ByteArray): String {
         return Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
     }
@@ -48,7 +61,7 @@ class LoxvltSecurityPlugin : Plugin() {
 
     @PluginMethod
     fun generateDeviceKey(call: PluginCall) {
-        val alias = call.getString("alias") ?: return call.reject("alias is required")
+        val alias = requireValidAlias(call) ?: return
         val requireBiometric = call.getBoolean("requireBiometric", true) ?: true
         try {
             val ok = keystoreManager.generateAesKey(alias, requireBiometric)
@@ -60,7 +73,7 @@ class LoxvltSecurityPlugin : Plugin() {
 
     @PluginMethod
     fun wrapDekWithKeystore(call: PluginCall) {
-        val alias = call.getString("alias") ?: return call.reject("alias is required")
+        val alias = requireValidAlias(call) ?: return
         val dekB64 = call.getString("dekBase64") ?: return call.reject("dekBase64 is required")
         val aadB64 = call.getString("aadBase64") ?: ""
         val title = call.getString("promptTitle") ?: "Protect Vault Key"
@@ -68,9 +81,11 @@ class LoxvltSecurityPlugin : Plugin() {
         val requireBio = call.getBoolean("requireBiometric", true) ?: true
 
         val performEncrypt: (Cipher) -> Unit = { cipher ->
-            val dekBytes = decodeB64Url(dekB64)
-            val aadBytes = if (aadB64.isNotEmpty()) decodeB64Url(aadB64) else ByteArray(0)
+            var dekBytes: ByteArray? = null
+            var aadBytes: ByteArray? = null
             try {
+                dekBytes = decodeB64Url(dekB64)
+                aadBytes = if (aadB64.isNotEmpty()) decodeB64Url(aadB64) else ByteArray(0)
                 if (aadBytes.isNotEmpty()) cipher.updateAAD(aadBytes)
                 val ct = cipher.doFinal(dekBytes)
                 val iv = cipher.iv
@@ -83,16 +98,17 @@ class LoxvltSecurityPlugin : Plugin() {
             } catch (e: Exception) {
                 call.reject("Keystore wrap failed: ${e.message}", e)
             } finally {
-                Arrays.fill(dekBytes, 0.toByte())
-                Arrays.fill(aadBytes, 0.toByte())
+                dekBytes?.let { Arrays.fill(it, 0.toByte()) }
+                aadBytes?.let { Arrays.fill(it, 0.toByte()) }
             }
         }
 
         try {
             val cipher = keystoreManager.initEncryptCipher(alias)
             if (requireBio) {
+                val hostActivity = activity ?: return call.reject("Activity unavailable")
                 biometricManager.authenticateWithCrypto(
-                    activity = activity,
+                    activity = hostActivity,
                     cipher = cipher,
                     title = title,
                     subtitle = subtitle,
@@ -113,7 +129,7 @@ class LoxvltSecurityPlugin : Plugin() {
 
     @PluginMethod
     fun unwrapDekWithKeystore(call: PluginCall) {
-        val alias = call.getString("alias") ?: return call.reject("alias is required")
+        val alias = requireValidAlias(call) ?: return
         val ctB64 = call.getString("ciphertext") ?: return call.reject("ciphertext is required")
         val ivB64 = call.getString("iv") ?: return call.reject("iv is required")
         val aadB64 = call.getString("aadBase64") ?: ""
@@ -122,10 +138,12 @@ class LoxvltSecurityPlugin : Plugin() {
         val requireBio = call.getBoolean("requireBiometric", true) ?: true
 
         val performDecrypt: (Cipher) -> Unit = { cipher ->
-            val ctBytes = decodeB64Url(ctB64)
-            val aadBytes = if (aadB64.isNotEmpty()) decodeB64Url(aadB64) else ByteArray(0)
+            var ctBytes: ByteArray? = null
+            var aadBytes: ByteArray? = null
             var plainBytes: ByteArray? = null
             try {
+                ctBytes = decodeB64Url(ctB64)
+                aadBytes = if (aadB64.isNotEmpty()) decodeB64Url(aadB64) else ByteArray(0)
                 if (aadBytes.isNotEmpty()) cipher.updateAAD(aadBytes)
                 plainBytes = cipher.doFinal(ctBytes)
                 call.resolve(
@@ -138,8 +156,8 @@ class LoxvltSecurityPlugin : Plugin() {
                 call.reject("Keystore unwrap failed: ${e.message}", e)
             } finally {
                 plainBytes?.let { Arrays.fill(it, 0.toByte()) }
-                Arrays.fill(ctBytes, 0.toByte())
-                Arrays.fill(aadBytes, 0.toByte())
+                ctBytes?.let { Arrays.fill(it, 0.toByte()) }
+                aadBytes?.let { Arrays.fill(it, 0.toByte()) }
             }
         }
 
@@ -149,8 +167,9 @@ class LoxvltSecurityPlugin : Plugin() {
             Arrays.fill(ivBytes, 0.toByte())
 
             if (requireBio) {
+                val hostActivity = activity ?: return call.reject("Activity unavailable")
                 biometricManager.authenticateWithCrypto(
-                    activity = activity,
+                    activity = hostActivity,
                     cipher = cipher,
                     title = title,
                     subtitle = subtitle,
@@ -183,14 +202,14 @@ class LoxvltSecurityPlugin : Plugin() {
 
     @PluginMethod
     fun deleteDeviceKey(call: PluginCall) {
-        val alias = call.getString("alias") ?: return call.reject("alias is required")
+        val alias = requireValidAlias(call) ?: return
         keystoreManager.deleteKey(alias)
         call.resolve()
     }
 
     @PluginMethod
     fun generatePairingKeypair(call: PluginCall) {
-        val alias = call.getString("alias") ?: return call.reject("alias is required")
+        val alias = requireValidAlias(call) ?: return
         try {
             val spki = keystoreManager.generatePairingKeyPair(alias)
             call.resolve(JSObject().put("publicKeySpki", encodeB64Url(spki)))
@@ -201,7 +220,7 @@ class LoxvltSecurityPlugin : Plugin() {
 
     @PluginMethod
     fun derivePairingSecret(call: PluginCall) {
-        val alias = call.getString("alias") ?: return call.reject("alias is required")
+        val alias = requireValidAlias(call) ?: return
         val peerB64 = call.getString("peerPublicKeySpki")
             ?: return call.reject("peerPublicKeySpki is required")
         var secret: ByteArray? = null
@@ -219,11 +238,12 @@ class LoxvltSecurityPlugin : Plugin() {
     @PluginMethod
     fun setSecureScreen(call: PluginCall) {
         val enabled = call.getBoolean("enabled", true) ?: true
-        activity.runOnUiThread {
+        val hostActivity = activity ?: return call.reject("Activity unavailable")
+        hostActivity.runOnUiThread {
             if (enabled) {
-                activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                hostActivity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             } else {
-                activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                hostActivity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             }
             call.resolve()
         }
@@ -232,8 +252,9 @@ class LoxvltSecurityPlugin : Plugin() {
     @PluginMethod
     fun copySensitiveText(call: PluginCall) {
         val text = call.getString("text") ?: ""
-        val clearSec = call.getInt("clearAfterSeconds", 30) ?: 30
-        activity.runOnUiThread {
+        val clearSec = (call.getInt("clearAfterSeconds", 30) ?: 30).coerceIn(0, 600)
+        val hostActivity = activity ?: return call.reject("Activity unavailable")
+        hostActivity.runOnUiThread {
             clipboardHelper.copySensitive(text, clearSec)
             call.resolve()
         }
@@ -241,7 +262,8 @@ class LoxvltSecurityPlugin : Plugin() {
 
     @PluginMethod
     fun clearClipboard(call: PluginCall) {
-        activity.runOnUiThread {
+        val hostActivity = activity ?: return call.reject("Activity unavailable")
+        hostActivity.runOnUiThread {
             clipboardHelper.clearClipboard()
             call.resolve()
         }
