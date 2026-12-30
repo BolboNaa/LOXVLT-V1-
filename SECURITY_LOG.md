@@ -14,12 +14,14 @@
 - `npm audit --audit-level=high` — 0 known vulnerabilities.
 - `tsc -b && vite build` — clean production build with dedicated `argon2Worker` ES worker chunk.
 - `npx cap sync android` — clean Capacitor 8 Android sync.
+- Live Supabase backend checks (Dec 30, 2026):
+  - `supabase/migrations/0002_security_hardening.sql` applied by project owner in Supabase SQL Editor.
+  - `delete-account` and `revoke-device` Edge Functions deployed & verified live: `OPTIONS` returns `200` with strict CORS allowlist (`https://bolbonaa.github.io`; untrusted origins are NOT echoed), and unauthenticated `POST` requests return `401` (`UNAUTHORIZED_NO_AUTH_HEADER`).
 
 ## Remaining Before Google Play Release
 - Benchmark Argon2id profiles (19 MiB vs 32/48/64 MiB) on actual target Android phones and choose the strongest reliable profile.
 - Physical Android device testing of `BiometricPrompt`, enrollment changes, `KeyPermanentlyInvalidatedException`, StrongBox vs TEE fallback, native ECDH pairing unwrap, hash-checked clipboard clearing, backup export/restore, and offline sync conflict handling.
-- Apply `supabase/migrations/0002_security_hardening.sql` in Supabase SQL Editor and test RLS isolation using two separate user accounts.
-- Deploy & test `supabase/functions/delete-account` and `supabase/functions/revoke-device` via Supabase CLI (release blocker for complete auth-account deletion).
+- Execute authenticated cross-account RLS isolation tests using two separate test accounts and end-to-end authenticated `delete-account` / `revoke-device` tests on a disposable account.
 - Add optional TOTP two-factor authentication (2FA) via Supabase Auth MFA.
 - Host `public/account-deletion.html`, `public/privacy-policy.html`, and `public/terms.html` on your dedicated HTTPS domain and complete Google Play Data Safety declarations.
 - Independent OWASP MASVS / MASTG security audit.
