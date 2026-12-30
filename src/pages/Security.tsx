@@ -483,6 +483,10 @@ export const Security: React.FC = () => {
         subtitle="Re-wraps your Vault DEK without re-encrypting every credential"
       >
         <form onSubmit={handleChangeMaster} className="space-y-3">
+          <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-300 leading-relaxed">
+            For maximum security, make sure your Master Password is <strong>different</strong> from
+            your email login password.
+          </div>
           {unlockedViaRecovery && (
             <div className="rounded-xl border border-emerald-400/35 bg-emerald-500/12 px-3 py-2 text-xs text-emerald-300">
               Unlocked via Recovery Key — set a brand-new Master Password now (old password not

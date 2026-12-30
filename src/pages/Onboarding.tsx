@@ -322,7 +322,10 @@ export const Onboarding: React.FC = () => {
           <div className="lox-card p-4 text-xs text-[var(--text-secondary)] leading-relaxed">
             Your Master Password derives a local 256-bit wrapping key via <strong>Argon2id</strong>.
             It is <strong>never</strong> transmitted, logged, or stored on the backend.
-            <div className="mt-2 text-[11px] text-cyan-300">
+            <div className="mt-2 text-[11px] font-medium text-amber-300">
+              Use a unique password — do <strong>not</strong> reuse your email login password.
+            </div>
+            <div className="mt-1.5 text-[11px] text-cyan-300">
               You can set up your offline Recovery Key (LV1 code or 24-word phrase) anytime later
               under <strong>Security → Recovery Key</strong>.
             </div>
