@@ -34,8 +34,8 @@ const AppRouter: React.FC = () => {
 
   if (stage === 'booting') {
     return (
-      <div className="lox-shell flex flex-col items-center justify-center gap-4">
-        <BrandLogo variant="mark" className="h-16 animate-pulse" />
+      <div className="lox-shell lox-fade-in flex flex-col items-center justify-center gap-4">
+        <BrandLogo variant="mark" className="h-16 lox-float" />
         <p className="text-xs text-[var(--text-muted)] tracking-wide">Initializing secure enclave…</p>
         {shareOverlay}
       </div>
@@ -46,7 +46,9 @@ const AppRouter: React.FC = () => {
     return (
       <>
         <ToastBanner toast={toast} />
-        <Unlock />
+        <div key="locked" className="lox-page-enter">
+          <Unlock />
+        </div>
         {shareOverlay}
       </>
     );
@@ -56,7 +58,9 @@ const AppRouter: React.FC = () => {
     return (
       <>
         <ToastBanner toast={toast} />
-        <Onboarding />
+        <div key={stage} className="lox-page-enter">
+          <Onboarding />
+        </div>
         {shareOverlay}
       </>
     );

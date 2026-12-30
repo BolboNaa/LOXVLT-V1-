@@ -153,7 +153,7 @@ export const Vault: React.FC = () => {
         <button
           type="button"
           onClick={() => setFilterCat('all')}
-          className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold border cursor-pointer transition-colors ${
+          className={`lox-press shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold border cursor-pointer transition-colors ${
             filterCat === 'all'
               ? 'border-transparent text-white'
               : 'border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)]'
@@ -169,7 +169,7 @@ export const Vault: React.FC = () => {
         <button
           type="button"
           onClick={() => setFilterCat('fav')}
-          className={`shrink-0 inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-semibold border cursor-pointer ${
+          className={`lox-press shrink-0 inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-semibold border cursor-pointer transition-colors ${
             filterCat === 'fav'
               ? 'border-cyan-400 bg-cyan-500/20 text-cyan-300'
               : 'border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)]'
@@ -183,7 +183,7 @@ export const Vault: React.FC = () => {
             key={cat.id}
             type="button"
             onClick={() => setFilterCat(cat.id)}
-            className={`shrink-0 inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold border cursor-pointer ${
+            className={`lox-press shrink-0 inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold border cursor-pointer transition-colors ${
               filterCat === cat.id
                 ? 'border-cyan-400 bg-cyan-500/20 text-cyan-300'
                 : 'border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)]'
@@ -197,14 +197,14 @@ export const Vault: React.FC = () => {
 
       {/* Credential list */}
       {filtered.length === 0 ? (
-        <div className="lox-card p-8 text-center space-y-2">
+        <div className="lox-card lox-fade-in p-8 text-center space-y-2">
           <p className="text-sm font-semibold">No credentials found</p>
           <p className="text-xs text-[var(--text-muted)]">
             {query ? 'Try a different search term or category filter.' : 'Tap + Add to save an encrypted credential.'}
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+        <div className="lox-stagger grid grid-cols-1 lg:grid-cols-2 gap-3">
           {filtered.map((rec) => {
             const cat = categories.find((c) => c.id === rec.data.categoryId);
             const isShown = Boolean(revealedIds[rec.id]);
@@ -252,7 +252,7 @@ export const Vault: React.FC = () => {
                     }}
                     aria-label={rec.data.isFavourite ? 'Remove from favourites' : 'Mark as favourite'}
                     aria-pressed={rec.data.isFavourite}
-                    className={`p-2 rounded-xl cursor-pointer shrink-0 transition-colors ${
+                    className={`lox-press p-2 rounded-xl cursor-pointer shrink-0 transition-colors ${
                       rec.data.isFavourite
                         ? 'text-amber-400 bg-amber-500/12 hover:bg-amber-500/20'
                         : 'text-[var(--text-muted)] hover:text-amber-300 hover:bg-amber-500/10'
@@ -268,7 +268,10 @@ export const Vault: React.FC = () => {
 
                 {/* Inline masked password bar */}
                 <div className="flex items-center justify-between gap-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] px-3 py-1.5">
-                  <span className="font-mono text-xs tracking-wide truncate text-[var(--text-secondary)]">
+                  <span
+                    key={isShown ? 'shown' : 'masked'}
+                    className="lox-fade-in font-mono text-xs tracking-wide truncate text-[var(--text-secondary)]"
+                  >
                     {isShown ? rec.data.password : maskPassword(rec.data.password, true)}
                   </span>
                   <div className="flex items-center gap-1 shrink-0">

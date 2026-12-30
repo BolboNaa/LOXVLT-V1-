@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import type { ToastMessage } from '../../store/useLoxvltStore';
@@ -16,8 +16,8 @@ export const Toggle: React.FC<{
     aria-label={label}
     disabled={disabled}
     onClick={() => onChange(!checked)}
-    className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors ${
-      disabled ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'
+    className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-all duration-200 ${
+      disabled ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer active:scale-95'
     }`}
     style={{
       background: checked
@@ -26,9 +26,10 @@ export const Toggle: React.FC<{
     }}
   >
     <span
-      className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+      className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform duration-200 ${
         checked ? 'translate-x-6' : 'translate-x-1'
       }`}
+      style={{ transitionTimingFunction: 'cubic-bezier(0.34, 1.4, 0.64, 1)' }}
     />
   </button>
 );
@@ -61,7 +62,7 @@ export const SheetModal: React.FC<{
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="p-2 rounded-xl border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            className="lox-press p-2 rounded-xl border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -81,9 +82,16 @@ export const ScoreRing: React.FC<{
   subtitle?: string;
 }> = ({ score, size = 156, strokeWidth = 12, showLabel = true, subtitle }) => {
   const clamped = Math.max(0, Math.min(100, score));
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    const id = window.requestAnimationFrame(() => setReady(true));
+    return () => window.cancelAnimationFrame(id);
+  }, []);
+
   const r = (size - strokeWidth) / 2;
   const circ = 2 * Math.PI * r;
-  const offset = circ * (1 - clamped / 100);
+  const offset = ready ? circ * (1 - clamped / 100) : circ;
   const gradId = `loxRing-${size}`;
 
   return (
@@ -114,11 +122,11 @@ export const ScoreRing: React.FC<{
           strokeLinecap="round"
           strokeDasharray={circ}
           strokeDashoffset={offset}
-          style={{ transition: 'stroke-dashoffset 450ms ease' }}
+          style={{ transition: 'stroke-dashoffset 650ms cubic-bezier(0.22, 1, 0.36, 1)' }}
         />
       </svg>
       {showLabel && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-3">
+        <div className="lox-fade-in absolute inset-0 flex flex-col items-center justify-center text-center px-3">
           <span className="text-4xl font-extrabold tracking-tight text-cyan-400">{clamped}%</span>
           <span className="text-xs font-semibold text-[var(--text-primary)] mt-0.5">Protected</span>
           {subtitle && (

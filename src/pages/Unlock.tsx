@@ -70,7 +70,7 @@ export const Unlock: React.FC = () => {
   return (
     <div className="lox-shell flex flex-col justify-between px-5 py-10 safe-top safe-bottom">
       <div className="flex flex-col items-center text-center mt-6">
-        <BrandLogo variant="long" className="h-9 mb-3" />
+        <BrandLogo variant="long" className="h-9 mb-3 lox-float" />
         <p className="text-xs text-[var(--text-muted)]">{user?.email}</p>
         <h1 className="text-2xl font-extrabold tracking-tight mt-4">Vault Locked</h1>
         <p className="text-xs text-[var(--text-secondary)] mt-1">
@@ -86,7 +86,7 @@ export const Unlock: React.FC = () => {
               setMode('master');
               setError(null);
             }}
-            className={`rounded-lg py-2 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${
+            className={`lox-press rounded-lg py-2 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
               mode === 'master' ? 'bg-cyan-500/20 text-cyan-300' : 'text-[var(--text-muted)]'
             }`}
           >
@@ -99,7 +99,7 @@ export const Unlock: React.FC = () => {
               setMode('recovery');
               setError(null);
             }}
-            className={`rounded-lg py-2 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${
+            className={`lox-press rounded-lg py-2 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
               mode === 'recovery' ? 'bg-cyan-500/20 text-cyan-300' : 'text-[var(--text-muted)]'
             }`}
           >
@@ -108,9 +108,12 @@ export const Unlock: React.FC = () => {
           </button>
         </div>
 
-        <form onSubmit={handleUnlock} className="lox-card p-5 space-y-4">
+        <form key={mode} onSubmit={handleUnlock} className="lox-card lox-fade-in p-5 space-y-4">
           {(error ?? lastError) && (
-            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+            <div
+              key={error ?? lastError}
+              className="lox-shake rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300"
+            >
               {error ?? lastError}
             </div>
           )}

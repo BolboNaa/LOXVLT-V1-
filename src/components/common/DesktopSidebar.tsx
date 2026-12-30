@@ -35,7 +35,7 @@ export const DesktopSidebar: React.FC = () => {
           <BrandLogo variant="long" className="h-8 object-contain object-left" />
           <div className="mt-2.5 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
             <span
-              className={`w-2 h-2 rounded-full ${online ? 'bg-emerald-400' : 'bg-amber-400'}`}
+              className={`w-2 h-2 rounded-full ${online ? 'bg-emerald-400 lox-live-dot' : 'bg-amber-400'}`}
             />
             <span>Zero-Knowledge · {online ? 'Synced' : 'Offline'}</span>
           </div>

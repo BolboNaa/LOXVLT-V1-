@@ -198,7 +198,7 @@ export const Home: React.FC = () => {
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+            <div className="lox-stagger grid grid-cols-1 lg:grid-cols-2 gap-2.5">
               {searchResults.map((rec) => {
                 const catName = categories.find((c) => c.id === rec.data.categoryId)?.data.name;
                 return (
@@ -206,7 +206,7 @@ export const Home: React.FC = () => {
                     key={rec.id}
                     type="button"
                     onClick={() => openDetail(rec)}
-                    className="lox-card w-full p-3.5 flex items-center gap-3 text-left cursor-pointer hover:bg-[var(--bg-card-hover)] transition-colors"
+                    className="lox-card lox-card-hover w-full p-3.5 flex items-center gap-3 text-left cursor-pointer hover:bg-[var(--bg-card-hover)]"
                   >
                     <div
                       className={`w-11 h-11 shrink-0 rounded-xl border bg-gradient-to-br flex items-center justify-center font-bold text-sm ${serviceMonogramColor(
@@ -233,7 +233,7 @@ export const Home: React.FC = () => {
           )}
         </section>
       ) : (
-        <div className="space-y-5">
+        <div className="lox-stagger space-y-5">
           {/* Stat Cards + Quick Actions */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="grid grid-cols-2 gap-3">

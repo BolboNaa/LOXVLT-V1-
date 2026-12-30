@@ -296,7 +296,7 @@ html.dark body {
 @keyframes loxSlideUp {
   from {
     opacity: 0;
-    transform: translateY(18px) scale(0.985);
+    transform: translateY(22px) scale(0.975);
   }
   to {
     opacity: 1;
@@ -307,11 +307,22 @@ html.dark body {
 @keyframes loxPageEnter {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(10px);
   }
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@keyframes loxStaggerIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
   }
 }
 
@@ -327,7 +338,7 @@ html.dark body {
 @keyframes loxToastEnter {
   from {
     opacity: 0;
-    transform: translateY(-10px) scale(0.97);
+    transform: translateY(-12px) scale(0.95);
   }
   to {
     opacity: 1;
@@ -337,10 +348,10 @@ html.dark body {
 
 @keyframes loxStarPop {
   0% {
-    transform: scale(0.8);
+    transform: scale(0.75);
   }
   55% {
-    transform: scale(1.22);
+    transform: scale(1.26);
   }
   100% {
     transform: scale(1);
@@ -350,7 +361,7 @@ html.dark body {
 @keyframes loxIndicatorIn {
   from {
     opacity: 0;
-    transform: scaleX(0.4);
+    transform: scaleX(0.3);
   }
   to {
     opacity: 1;
@@ -358,33 +369,108 @@ html.dark body {
   }
 }
 
+@keyframes loxFloat {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes loxShake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-6px);
+  }
+  40% {
+    transform: translateX(5px);
+  }
+  60% {
+    transform: translateX(-4px);
+  }
+  80% {
+    transform: translateX(2px);
+  }
+}
+
+@keyframes loxLivePulse {
+  0% {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(2.4);
+  }
+}
+
 .lox-sheet-enter {
-  animation: loxSlideUp 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: loxSlideUp 240ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 .lox-page-enter {
-  animation: loxPageEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: loxPageEnter 240ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 .lox-fade-in {
-  animation: loxFadeIn 160ms ease-out backwards;
+  animation: loxFadeIn 180ms ease-out backwards;
 }
 
 .lox-toast-enter {
-  animation: loxToastEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: loxToastEnter 240ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .lox-star-pop {
-  animation: loxStarPop 280ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  animation: loxStarPop 300ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 .lox-indicator-in {
-  animation: loxIndicatorIn 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: loxIndicatorIn 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
+.lox-float {
+  animation: loxFloat 3.6s ease-in-out infinite;
+}
+
+.lox-shake {
+  animation: loxShake 340ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+.lox-live-dot {
+  position: relative;
+}
+
+.lox-live-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: inherit;
+  animation: loxLivePulse 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  pointer-events: none;
+}
+
+/* Gentle staggered entrance for cards & list rows (capped cleanly so long lists stay instant) */
+.lox-stagger > * {
+  animation: loxStaggerIn 260ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+.lox-stagger > *:nth-child(1) { animation-delay: 0ms; }
+.lox-stagger > *:nth-child(2) { animation-delay: 30ms; }
+.lox-stagger > *:nth-child(3) { animation-delay: 60ms; }
+.lox-stagger > *:nth-child(4) { animation-delay: 90ms; }
+.lox-stagger > *:nth-child(5) { animation-delay: 120ms; }
+.lox-stagger > *:nth-child(6) { animation-delay: 150ms; }
+.lox-stagger > *:nth-child(n + 7) { animation-delay: 170ms; }
+
 .lox-card-hover {
-  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms ease,
-    background-color 160ms ease, box-shadow 180ms ease;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms ease,
+    background-color 160ms ease, box-shadow 200ms ease;
 }
 
 @media (hover: hover) {
@@ -396,6 +482,14 @@ html.dark body {
 
 .lox-card-hover:active {
   transform: scale(0.985);
+}
+
+.lox-press {
+  transition: transform 140ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.lox-press:active {
+  transform: scale(0.94);
 }
 
 /* ==========================================================================
@@ -525,14 +619,20 @@ html:not(.dark) [role="status"].bg-rose-950\/90 {
   .lox-fade-in,
   .lox-toast-enter,
   .lox-star-pop,
-  .lox-indicator-in {
-    animation: none;
+  .lox-indicator-in,
+  .lox-float,
+  .lox-shake,
+  .lox-stagger > *,
+  .lox-live-dot::after {
+    animation: none !important;
   }
-  .lox-card-hover {
+  .lox-card-hover,
+  .lox-press {
     transition: none;
   }
   .lox-card-hover:hover,
-  .lox-card-hover:active {
+  .lox-card-hover:active,
+  .lox-press:active {
     transform: none;
   }
 }

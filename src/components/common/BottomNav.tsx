@@ -26,7 +26,7 @@ export const BottomNav: React.FC = () => {
               key={itemRoute}
               type="button"
               onClick={() => navigate(itemRoute)}
-              className="relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl cursor-pointer transition-colors"
+              className="lox-press relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl cursor-pointer transition-colors"
             >
               {active && (
                 <span
@@ -35,7 +35,7 @@ export const BottomNav: React.FC = () => {
                 />
               )}
               <Icon
-                className={`w-5 h-5 transition-transform duration-150 ${
+                className={`w-5 h-5 transition-transform duration-200 ${
                   active ? 'text-cyan-400 scale-110' : 'text-[var(--text-muted)]'
                 }`}
               />
