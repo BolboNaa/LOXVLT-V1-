@@ -84,6 +84,12 @@ class KeystoreManager(private val context: Context) {
             if (hasStrongBox()) tryCreate(true) else tryCreate(false)
         } catch (_: StrongBoxUnavailableException) {
             tryCreate(false)
+        } catch (e: Exception) {
+            if (hasStrongBox()) {
+                tryCreate(false)
+            } else {
+                throw e
+            }
         }
     }
 

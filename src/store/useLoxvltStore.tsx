@@ -140,6 +140,7 @@ interface LoxvltContextValue {
     onProgress?: (label: string) => void
   ) => Promise<void>;
   unlockWithBiometrics: () => Promise<boolean>;
+  verifyBiometricsForReveal: () => Promise<'ok' | 'cancelled' | 'invalidated' | 'unavailable'>;
   lockVault: () => void;
   // Vault CRUD
   saveCredential: (
@@ -235,6 +236,7 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [pendingSharedCount, setPendingSharedCount] = useState(0);
   const inactivityTimerRef = useRef<number | null>(null);
   const lastHiddenAtRef = useRef<number | null>(null);
+  const biometricPromptActiveRef = useRef(false);
   // Ephemeral one-way SHA-256 digest of the account login password (memory-only, cleared on lock/logout)
   const accountPwdDigestRef = useRef<string | null>(null);
   const [unlockedViaRecovery, setUnlockedViaRecovery] = useState(false);
@@ -351,6 +353,7 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return;
     }
     const handleHidden = () => {
+      if (biometricPromptActiveRef.current) return;
       if (preferences.autoLockMinutes === 0) {
         lastHiddenAtRef.current = null;
         lockVault();
@@ -392,6 +395,46 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       removeCap?.();
     };
   }, [lockVault, preferences.autoLockMinutes, preferences.lockOnBackground, resetInactivityTimer, stage]);
+
+  // Refresh Android biometric availability on resume and support hardware back button
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let removeState: (() => void) | undefined;
+    let removeBack: (() => void) | undefined;
+    void CapApp.addListener('appStateChange', ({ isActive }) => {
+      if (isActive) {
+        void adapter
+          .getBiometricStatus()
+          .then((status) => setBiometricStatus(status))
+          .catch(() => undefined);
+      }
+    }).then((handle) => {
+      removeState = () => void handle.remove();
+    });
+    void CapApp.addListener('backButton', ({ canGoBack }) => {
+      if (stage === 'unlocked') {
+        if (route === 'about') {
+          setRoute('settings');
+          return;
+        }
+        if (route !== 'home') {
+          setRoute('home');
+          return;
+        }
+      }
+      if (canGoBack) {
+        window.history.back();
+      } else {
+        void CapApp.minimizeApp();
+      }
+    }).then((handle) => {
+      removeBack = () => void handle.remove();
+    });
+    return () => {
+      removeState?.();
+      removeBack?.();
+    };
+  }, [adapter, route, stage]);
 
   const decryptAndLoadVault = useCallback(
     async (
@@ -788,46 +831,69 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const setupBiometricUnlock = useCallback(async (): Promise<boolean> => {
     if (!user || !vaultBundle || !dekRef.current) return false;
-    if (!biometricStatus.available) {
-      setStage('unlocked');
-      setRoute('home');
+    const liveStatus = await adapter.getBiometricStatus().catch(() => biometricStatus);
+    setBiometricStatus(liveStatus);
+    if (!liveStatus.available) {
+      if (stage === 'onboarding-biometric') {
+        setStage('unlocked');
+        setRoute('home');
+      } else {
+        showToast(liveStatus.reason || 'Strong biometric unlock is unavailable.', 'error');
+      }
       return false;
     }
+
     const alias = `${KEYSTORE_ALIAS_PREFIX}${vaultBundle.vaultId}`;
-    const generated = await adapter.generateDeviceKey(alias, true);
-    if (!generated) return false;
+    biometricPromptActiveRef.current = true;
+    try {
+      const generated = await adapter.generateDeviceKey(alias, true);
+      if (!generated) {
+        showToast('Device biometric key could not be created.', 'error');
+        return false;
+      }
 
-    const aadBase64 = bytesToBase64Url(
-      utf8ToBytes(`loxvlt:v1|vault=${vaultBundle.vaultId}|purpose=device`)
-    );
-    const wrapped = await adapter.wrapDekWithKeystore({
-      alias,
-      dekBase64: bytesToBase64Url(dekRef.current),
-      aadBase64,
-      promptTitle: 'Enable Biometric Unlock',
-      promptSubtitle: 'Protect your local LOXVLT vault key',
-      requireBiometric: true,
-    });
-    if (wrapped.invalidated) {
-      showToast('Device biometric key could not be created.', 'error');
+      const aadBase64 = bytesToBase64Url(
+        utf8ToBytes(`loxvlt:v1|vault=${vaultBundle.vaultId}|purpose=device`)
+      );
+      const wrapped = await adapter.wrapDekWithKeystore({
+        alias,
+        dekBase64: bytesToBase64Url(dekRef.current),
+        aadBase64,
+        promptTitle: 'Enable Fingerprint Unlock',
+        promptSubtitle: 'Verify biometrics to protect your local LOXVLT key',
+        requireBiometric: true,
+      });
+      if (wrapped.invalidated || !wrapped.ciphertext || !wrapped.iv) {
+        await adapter.deleteDeviceKey(alias).catch(() => undefined);
+        showToast('Device biometric key could not be created.', 'error');
+        return false;
+      }
+
+      await saveLocalDeviceWrap(user.id, {
+        alias,
+        ciphertext: wrapped.ciphertext,
+        iv: wrapped.iv,
+        aadBase64,
+        vaultId: vaultBundle.vaultId,
+        createdAt: new Date().toISOString(),
+      });
+      setHasLocalBiometricWrap(true);
+      updatePreferences({ biometricEnabled: true });
+      if (stage === 'onboarding-biometric') {
+        setStage('unlocked');
+        setRoute('home');
+      }
+      showToast('Fingerprint / biometric unlock enabled via Android Keystore.', 'success');
+      return true;
+    } catch (err) {
+      await adapter.deleteDeviceKey(alias).catch(() => undefined);
+      const msg = err instanceof Error ? err.message : 'Biometric setup cancelled.';
+      showToast(msg, 'info');
       return false;
+    } finally {
+      biometricPromptActiveRef.current = false;
     }
-
-    await saveLocalDeviceWrap(user.id, {
-      alias,
-      ciphertext: wrapped.ciphertext,
-      iv: wrapped.iv,
-      aadBase64,
-      vaultId: vaultBundle.vaultId,
-      createdAt: new Date().toISOString(),
-    });
-    setHasLocalBiometricWrap(true);
-    updatePreferences({ biometricEnabled: true });
-    setStage('unlocked');
-    setRoute('home');
-    showToast('Biometric unlock enabled via Android Keystore.', 'success');
-    return true;
-  }, [adapter, biometricStatus.available, showToast, updatePreferences, user, vaultBundle]);
+  }, [adapter, biometricStatus, showToast, stage, updatePreferences, user, vaultBundle]);
 
   const skipBiometricSetup = useCallback(() => {
     setStage('unlocked');
@@ -945,35 +1011,88 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const wrap = await getLocalDeviceWrap(user.id).catch(() => null);
     if (!wrap) return false;
 
-    const res = await adapter.unwrapDekWithKeystore({
-      alias: wrap.alias,
-      ciphertext: wrap.ciphertext,
-      iv: wrap.iv,
-      aadBase64: wrap.aadBase64,
-      promptTitle: 'Unlock LOXVLT',
-      promptSubtitle: 'Verify identity to decrypt your local vault key',
-      requireBiometric: true,
-    });
+    biometricPromptActiveRef.current = true;
+    try {
+      const res = await adapter.unwrapDekWithKeystore({
+        alias: wrap.alias,
+        ciphertext: wrap.ciphertext,
+        iv: wrap.iv,
+        aadBase64: wrap.aadBase64,
+        promptTitle: 'Unlock LOXVLT',
+        promptSubtitle: 'Verify fingerprint or biometrics to unlock your vault',
+        requireBiometric: true,
+      });
 
-    if (res.invalidated) {
-      await deleteLocalDeviceWrap(user.id).catch(() => undefined);
-      await adapter.deleteDeviceKey(wrap.alias).catch(() => undefined);
-      setHasLocalBiometricWrap(false);
-      updatePreferences({ biometricEnabled: false });
-      showToast(
-        'Device biometrics changed. Keystore key invalidated — unlock with Master Password.',
-        'error'
-      );
-      return false;
+      if (res.invalidated) {
+        await deleteLocalDeviceWrap(user.id).catch(() => undefined);
+        await adapter.deleteDeviceKey(wrap.alias).catch(() => undefined);
+        setHasLocalBiometricWrap(false);
+        updatePreferences({ biometricEnabled: false });
+        showToast(
+          'Device biometrics changed. Keystore key invalidated — unlock with Master Password.',
+          'error'
+        );
+        return false;
+      }
+      if (res.cancelled || !res.dekBase64) return false;
+
+      const dek = base64UrlToBytes(res.dekBase64);
+      setUnlockedViaRecovery(false);
+      await finishUnlockWithDek(user, vaultBundle, dek);
+      showToast('Unlocked with biometrics.', 'success');
+      return true;
+    } finally {
+      biometricPromptActiveRef.current = false;
     }
-    if (res.cancelled || !res.dekBase64) return false;
-
-    const dek = base64UrlToBytes(res.dekBase64);
-    setUnlockedViaRecovery(false);
-    await finishUnlockWithDek(user, vaultBundle, dek);
-    showToast('Unlocked with biometrics.', 'success');
-    return true;
   }, [adapter, finishUnlockWithDek, showToast, updatePreferences, user, vaultBundle]);
+
+  const verifyBiometricsForReveal = useCallback(async (): Promise<
+    'ok' | 'cancelled' | 'invalidated' | 'unavailable'
+  > => {
+    if (!user || !vaultBundle || !dekRef.current) return 'unavailable';
+    const wrap = await getLocalDeviceWrap(user.id).catch(() => null);
+    if (!wrap) return 'unavailable';
+
+    biometricPromptActiveRef.current = true;
+    let candidate: Uint8Array | null = null;
+    try {
+      const res = await adapter.unwrapDekWithKeystore({
+        alias: wrap.alias,
+        ciphertext: wrap.ciphertext,
+        iv: wrap.iv,
+        aadBase64: wrap.aadBase64,
+        promptTitle: 'Reveal Password',
+        promptSubtitle: 'Confirm fingerprint or biometrics to view secret',
+        requireBiometric: true,
+      });
+
+      if (res.invalidated) {
+        await deleteLocalDeviceWrap(user.id).catch(() => undefined);
+        await adapter.deleteDeviceKey(wrap.alias).catch(() => undefined);
+        setHasLocalBiometricWrap(false);
+        updatePreferences({ biometricEnabled: false });
+        showToast(
+          'Device biometrics changed. Enter your Master Password to reveal.',
+          'error'
+        );
+        return 'invalidated';
+      }
+      if (res.cancelled) return 'cancelled';
+      if (!res.dekBase64) return 'unavailable';
+
+      candidate = base64UrlToBytes(res.dekBase64);
+      const current = dekRef.current;
+      if (candidate.byteLength !== current.byteLength) return 'unavailable';
+      let diff = 0;
+      for (let i = 0; i < candidate.byteLength; i++) diff |= candidate[i]! ^ current[i]!;
+      return diff === 0 ? 'ok' : 'unavailable';
+    } catch {
+      return 'unavailable';
+    } finally {
+      zeroBytes(candidate);
+      biometricPromptActiveRef.current = false;
+    }
+  }, [adapter, showToast, updatePreferences, user, vaultBundle]);
 
   const completePairingUnlock = useCallback(
     async (dek: Uint8Array, deviceId: string) => {
@@ -1620,6 +1739,7 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     unlockWithMasterPassword,
     unlockWithRecoveryPhrase,
     unlockWithBiometrics,
+    verifyBiometricsForReveal,
     lockVault,
     saveCredential,
     deleteCredential,

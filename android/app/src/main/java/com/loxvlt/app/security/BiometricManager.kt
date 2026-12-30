@@ -73,7 +73,20 @@ class BiometricManager(private val context: Context) {
                     ) {
                         onCancelled()
                     } else {
-                        onError(errString.toString())
+                        val message = when (errorCode) {
+                            BiometricPrompt.ERROR_LOCKOUT ->
+                                "Too many biometric attempts. Wait 30 seconds or use your Master Password."
+                            BiometricPrompt.ERROR_LOCKOUT_PERMANENT ->
+                                "Biometrics locked by Android. Unlock with your Master Password."
+                            BiometricPrompt.ERROR_NO_BIOMETRICS ->
+                                "No fingerprint or strong biometric enrolled in Android Settings."
+                            BiometricPrompt.ERROR_HW_NOT_PRESENT ->
+                                "No biometric sensor detected on this device."
+                            BiometricPrompt.ERROR_HW_UNAVAILABLE ->
+                                "Biometric sensor is temporarily unavailable."
+                            else -> errString.toString()
+                        }
+                        onError(message)
                     }
                 }
 

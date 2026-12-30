@@ -214,8 +214,8 @@ export const Security: React.FC = () => {
               <div className="text-sm font-semibold">Biometric Unlock</div>
               <div className="text-[11px] text-[var(--text-muted)]">
                 {biometricStatus.available
-                  ? 'Android Keystore · Strong Biometric'
-                  : 'Available on Android app build'}
+                  ? `Android Keystore (${biometricStatus.hasStrongBox ? 'StrongBox' : 'TEE'}) · Fingerprint / Strong Biometric`
+                  : biometricStatus.reason || 'Available on the LOXVLT Android app'}
               </div>
             </div>
           </div>

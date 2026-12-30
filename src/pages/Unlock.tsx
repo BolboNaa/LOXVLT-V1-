@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Eye, EyeOff, Fingerprint, KeyRound, Lock, LogOut } from 'lucide-react';
 import { useLoxvlt } from '../store/useLoxvltStore';
 import { BrandLogo } from '../components/common/BrandLogo';
@@ -6,6 +6,7 @@ import { BrandLogo } from '../components/common/BrandLogo';
 export const Unlock: React.FC = () => {
   const {
     user,
+    preferences,
     recoveryConfigured,
     hasLocalBiometricWrap,
     biometricStatus,
@@ -24,6 +25,7 @@ export const Unlock: React.FC = () => {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [progressLabel, setProgressLabel] = useState('Unlocking Vault…');
   const [error, setError] = useState<string | null>(null);
+  const autoPromptedRef = useRef(false);
 
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -66,6 +68,29 @@ export const Unlock: React.FC = () => {
       setBusy(false);
     }
   };
+
+  useEffect(() => {
+    if (
+      autoPromptedRef.current ||
+      !preferences.biometricEnabled ||
+      !hasLocalBiometricWrap ||
+      !biometricStatus.available
+    ) {
+      return;
+    }
+    autoPromptedRef.current = true;
+    const timer = window.setTimeout(() => {
+      void unlockWithBiometrics().catch((err) => {
+        setError(err instanceof Error ? err.message : 'Biometric unlock failed.');
+      });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [
+    biometricStatus.available,
+    hasLocalBiometricWrap,
+    preferences.biometricEnabled,
+    unlockWithBiometrics,
+  ]);
 
   return (
     <div className="lox-shell flex flex-col justify-between px-5 py-10 safe-top safe-bottom">
@@ -187,7 +212,7 @@ export const Unlock: React.FC = () => {
               className="lox-btn-ghost w-full border-emerald-500/35 text-emerald-300"
             >
               <Fingerprint className="w-4 h-4" />
-              Unlock with Biometrics
+              Unlock with Fingerprint / Biometrics
             </button>
           )}
         </form>

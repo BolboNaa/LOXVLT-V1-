@@ -25,6 +25,7 @@
     @com.getcapacitor.PluginMethod public *;
 }
 -keep class com.loxvlt.app.security.** { *; }
+-keep class androidx.biometric.** { *; }
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }

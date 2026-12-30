@@ -29,7 +29,7 @@ export const ViewCredential: React.FC<ViewCredentialProps> = ({ record, onClose,
     copySensitive,
     deleteCredential,
     toggleFavourite,
-    unlockWithBiometrics,
+    verifyBiometricsForReveal,
     verifyMasterPassword,
     hasLocalBiometricWrap,
     showToast,
@@ -102,13 +102,16 @@ export const ViewCredential: React.FC<ViewCredentialProps> = ({ record, onClose,
     }
     if (preferences.requireReauthToReveal) {
       if (hasLocalBiometricWrap) {
-        const ok = await unlockWithBiometrics();
-        if (!ok) {
-          showToast('Authentication required to reveal password.', 'error');
+        const result = await verifyBiometricsForReveal();
+        if (result === 'ok') {
+          setRevealed(true);
           return;
         }
-        setRevealed(true);
-        return;
+        if (result === 'cancelled') {
+          showToast('Authentication cancelled.', 'info');
+          return;
+        }
+        // Invalidated or unavailable: fall through to Master Password re-auth prompt
       }
       // Fail closed: require Master Password when biometrics are unavailable
       setReauthErr(null);
