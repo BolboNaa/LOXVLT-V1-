@@ -510,10 +510,14 @@ export const Home: React.FC = () => {
           setAddingOpen(true);
         }}
         aria-label="Quick add credential"
-        className="fixed bottom-24 right-5 sm:right-[calc(50%-220px)] lg:bottom-8 lg:right-8 z-30 w-14 h-14 rounded-full shadow-2xl flex items-center justify-center text-slate-950 cursor-pointer transition-transform active:scale-95"
+        className="group lox-fab fixed bottom-24 right-5 sm:right-[calc(50%-220px)] lg:bottom-8 lg:right-8 z-30 w-14 h-14 rounded-full shadow-2xl flex items-center justify-center text-slate-950 cursor-pointer"
         style={{ background: 'linear-gradient(135deg, #34d399 0%, #22d3ee 100%)' }}
       >
-        <Plus className="w-7 h-7 stroke-[2.5]" />
+        <Plus
+          className={`lox-fab-icon w-7 h-7 stroke-[2.5] ${
+            addingOpen ? 'rotate-45' : 'group-hover:rotate-90 group-active:rotate-90'
+          }`}
+        />
       </button>
 
       <AddCredential

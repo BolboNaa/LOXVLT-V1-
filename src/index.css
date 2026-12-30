@@ -456,6 +456,62 @@ html.dark body {
   pointer-events: none;
 }
 
+@keyframes loxFabEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.55) rotate(-45deg);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes loxFabPulse {
+  0% {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(1.42);
+  }
+}
+
+.lox-fab {
+  animation: loxFabEnter 320ms cubic-bezier(0.34, 1.56, 0.64, 1) 120ms backwards;
+  transition: transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 200ms ease,
+    filter 180ms ease;
+}
+
+.lox-fab::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #34d399 0%, #22d3ee 100%);
+  animation: loxFabPulse 3.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  pointer-events: none;
+  z-index: -1;
+}
+
+@media (hover: hover) {
+  .lox-fab:hover {
+    transform: scale(1.08);
+    filter: brightness(1.06);
+    box-shadow: 0 12px 32px rgba(34, 211, 238, 0.42);
+  }
+}
+
+.lox-fab:active {
+  transform: scale(0.9);
+}
+
+.lox-fab-icon {
+  transition: transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
 /* Gentle staggered entrance for cards & list rows (capped cleanly so long lists stay instant) */
 .lox-stagger > * {
   animation: loxStaggerIn 260ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
@@ -623,16 +679,22 @@ html:not(.dark) [role="status"].bg-rose-950\/90 {
   .lox-float,
   .lox-shake,
   .lox-stagger > *,
-  .lox-live-dot::after {
+  .lox-live-dot::after,
+  .lox-fab,
+  .lox-fab::before {
     animation: none !important;
   }
   .lox-card-hover,
-  .lox-press {
+  .lox-press,
+  .lox-fab,
+  .lox-fab-icon {
     transition: none;
   }
   .lox-card-hover:hover,
   .lox-card-hover:active,
-  .lox-press:active {
+  .lox-press:active,
+  .lox-fab:hover,
+  .lox-fab:active {
     transform: none;
   }
 }
