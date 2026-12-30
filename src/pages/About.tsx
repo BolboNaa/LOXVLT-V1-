@@ -63,7 +63,7 @@ export const About: React.FC = () => {
         </div>
 
         <a
-          href="mailto:biplabghosh.97@gmail.com"
+          href="mailto:biplabghosh.97+loxvlt@gmail.com"
           className="flex items-center gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-3 text-sm hover:border-cyan-400/45 transition-colors"
         >
           <div className="w-9 h-9 rounded-lg bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center text-cyan-300 shrink-0">
@@ -71,7 +71,7 @@ export const About: React.FC = () => {
           </div>
           <div className="min-w-0">
             <div className="text-[10px] text-[var(--text-muted)] uppercase tracking-wider">Email</div>
-            <div className="text-xs font-semibold truncate">biplabghosh.97@gmail.com</div>
+            <div className="text-xs font-semibold truncate">biplabghosh.97+loxvlt@gmail.com</div>
           </div>
         </a>
 
