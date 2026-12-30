@@ -14,6 +14,7 @@ import { argon2idAsync } from '@noble/hashes/argon2.js';
 import {
   CONSTRAINED_ARGON2_PARAMS,
   DEFAULT_ARGON2_PARAMS,
+  isSupportedArgon2Profile,
   KDF_SALT_BYTES,
   SecurityError,
   type Argon2Params,
@@ -84,22 +85,6 @@ function isMobileOrConstrainedDevice(): boolean {
   if (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)) return true;
   if (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches) return true;
   return false;
-}
-
-function withTimeout<T>(promise: Promise<T>, ms: number, code: string, message: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = globalThis.setTimeout(() => reject(new SecurityError(code, message)), ms);
-    promise.then(
-      (value) => {
-        globalThis.clearTimeout(timer);
-        resolve(value);
-      },
-      (err) => {
-        globalThis.clearTimeout(timer);
-        reject(err);
-      }
-    );
-  });
 }
 
 async function runArgon2InWorker(
@@ -217,28 +202,39 @@ async function runArgon2InWorker(
 /**
  * Pure-JS cooperative RFC 9106 Argon2id fallback (zero WASM, zero main-thread freeze).
  * Produces bit-for-bit identical output to hash-wasm for the same parameters.
+ * Genuinely cancellable: throwing inside onProgress stops @noble/hashes immediately
+ * and wipes the Argon2 memory matrix in its finally block.
  */
 async function runArgon2PureJsAsync(
   password: string,
   salt: Uint8Array,
-  params: Argon2Params
+  params: Argon2Params,
+  signal?: AbortSignal
 ): Promise<Uint8Array> {
   const pwBytes = utf8ToBytes(password);
+  const deadline = Date.now() + JS_ASYNC_TIMEOUT_MS;
+  const maxmem = params.memoryKiB * 1024 + 1024 * 1024;
   try {
-    const derived = await withTimeout(
-      argon2idAsync(pwBytes, salt, {
-        m: params.memoryKiB,
-        t: params.iterations,
-        p: params.parallelism,
-        dkLen: params.hashBytes,
-        version: params.version,
-        maxmem: 2 ** 32 - 1,
-        asyncTick: 5,
-      }),
-      JS_ASYNC_TIMEOUT_MS,
-      'KDF_TIMEOUT',
-      'Argon2id key derivation timed out on this device.'
-    );
+    const derived = await argon2idAsync(pwBytes, salt, {
+      m: params.memoryKiB,
+      t: params.iterations,
+      p: params.parallelism,
+      dkLen: params.hashBytes,
+      version: params.version,
+      maxmem,
+      asyncTick: 5,
+      onProgress: () => {
+        if (signal?.aborted) {
+          throw new SecurityError('KDF_CANCELLED', 'Argon2id key derivation was cancelled.');
+        }
+        if (Date.now() > deadline) {
+          throw new SecurityError(
+            'KDF_TIMEOUT',
+            'Argon2id key derivation timed out and was cancelled on this device.'
+          );
+        }
+      },
+    });
     return new Uint8Array(derived);
   } finally {
     zeroBytes(pwBytes);
@@ -246,52 +242,23 @@ async function runArgon2PureJsAsync(
 }
 
 /**
- * Derive a 256-bit Key Encryption Key (KEK_master) using exact stored parameters.
+ * Derive a 256-bit Key Encryption Key (KEK_master) using an explicitly allowlisted stored profile.
  * Caller MUST call zeroBytes() on the returned Uint8Array once imported/used.
  */
 export async function deriveMasterKek(
   masterPassword: string,
   saltBase64Url: string,
   params: Argon2Params = DEFAULT_ARGON2_PARAMS,
-  onProgress?: (label: string) => void
+  onProgress?: (label: string) => void,
+  signal?: AbortSignal
 ): Promise<Uint8Array> {
   if (!masterPassword) {
     throw new SecurityError('EMPTY_MASTER_PASSWORD', 'Master password cannot be empty.');
   }
-  if (params.algorithm !== 'argon2id') {
-    throw new SecurityError('UNSUPPORTED_KDF', `Unsupported KDF algorithm: ${params.algorithm}`);
-  }
-  if (params.version !== 19) {
-    throw new SecurityError('UNSUPPORTED_KDF', `Unsupported Argon2id version: ${params.version}`);
-  }
-  if (
-    !Number.isInteger(params.memoryKiB) ||
-    params.memoryKiB < CONSTRAINED_ARGON2_PARAMS.memoryKiB
-  ) {
-    throw new SecurityError('WEAK_KDF_PARAMS', 'Argon2id memory parameter below OWASP minimum.');
-  }
-  if (params.memoryKiB > 262_144) {
-    throw new SecurityError('UNSAFE_KDF_PARAMS', 'Argon2id memory parameter exceeds safe limit.');
-  }
-  if (!Number.isInteger(params.iterations) || params.iterations < 2 || params.iterations > 16) {
+  if (!isSupportedArgon2Profile(params)) {
     throw new SecurityError(
-      'UNSAFE_KDF_PARAMS',
-      'Argon2id iteration count is outside safe bounds (2–16).'
-    );
-  }
-  if (!Number.isInteger(params.parallelism) || params.parallelism < 1 || params.parallelism > 4) {
-    throw new SecurityError(
-      'UNSAFE_KDF_PARAMS',
-      'Argon2id parallelism is outside safe bounds (1–4).'
-    );
-  }
-  if (!Number.isInteger(params.hashBytes) || params.hashBytes !== 32) {
-    throw new SecurityError('UNSAFE_KDF_PARAMS', 'Argon2id output length must be 32 bytes.');
-  }
-  if (!Number.isInteger(params.saltBytes) || params.saltBytes !== KDF_SALT_BYTES) {
-    throw new SecurityError(
-      'UNSAFE_KDF_PARAMS',
-      `Argon2id saltBytes must be exactly ${KDF_SALT_BYTES} bytes.`
+      'UNSUPPORTED_KDF_PROFILE',
+      'Argon2id parameters do not match an explicitly supported LOXVLT security profile (64 MiB/t=3 or 19 MiB/t=2).'
     );
   }
 
@@ -309,11 +276,11 @@ export async function deriveMasterKek(
         onProgress?.('Deriving key (worker)…');
         return await runArgon2InWorker(masterPassword, salt, params);
       } catch {
-        // Fall through cleanly to cooperative pure-JS Argon2id
+        // Fall through cleanly to cancellable pure-JS Argon2id
       }
     }
     onProgress?.('Securing password key…');
-    return await runArgon2PureJsAsync(masterPassword, salt, params);
+    return await runArgon2PureJsAsync(masterPassword, salt, params, signal);
   } finally {
     zeroBytes(salt);
   }
@@ -328,8 +295,15 @@ export async function deriveMasterKekForNewVault(
   masterPassword: string,
   saltBase64Url: string,
   preferredParams?: Argon2Params,
-  onProgress?: (label: string) => void
+  onProgress?: (label: string) => void,
+  signal?: AbortSignal
 ): Promise<{ kekBytes: Uint8Array; usedParams: Argon2Params }> {
+  if (preferredParams && !isSupportedArgon2Profile(preferredParams)) {
+    throw new SecurityError(
+      'UNSUPPORTED_KDF_PROFILE',
+      'Requested Argon2id parameters do not match a supported LOXVLT profile.'
+    );
+  }
   const salt = base64UrlToBytes(saltBase64Url);
   if (salt.byteLength !== KDF_SALT_BYTES) {
     zeroBytes(salt);
@@ -346,14 +320,14 @@ export async function deriveMasterKekForNewVault(
         ? { ...CONSTRAINED_ARGON2_PARAMS }
         : { ...DEFAULT_ARGON2_PARAMS };
 
-    // On mobile phones, skip Web Worker / WASM completely and run pure-JS argon2idAsync directly
+    // On mobile phones, skip Web Worker / WASM completely and run cancellable pure-JS argon2idAsync directly
     if (mobile) {
       const mobileParams =
         startParams.memoryKiB > CONSTRAINED_ARGON2_PARAMS.memoryKiB
           ? { ...CONSTRAINED_ARGON2_PARAMS }
           : startParams;
       onProgress?.('Securing master password…');
-      const kekBytes = await runArgon2PureJsAsync(masterPassword, salt, mobileParams);
+      const kekBytes = await runArgon2PureJsAsync(masterPassword, salt, mobileParams, signal);
       return { kekBytes, usedParams: mobileParams };
     }
 

@@ -5,6 +5,7 @@
  */
 import {
   ENCRYPTION_VERSION,
+  isSupportedArgon2Profile,
   SecurityError,
   type CategoryPayload,
   type CategoryRecord,
@@ -260,22 +261,7 @@ export function validateEncryptedBackupArchive(raw: string): EncryptedBackupArch
     typeof obj.vault?.vaultId !== 'string' ||
     typeof obj.vault?.kdfSalt !== 'string' ||
     !obj.vault?.kdfSalt ||
-    !kdf ||
-    kdf.algorithm !== 'argon2id' ||
-    kdf.version !== 19 ||
-    !Number.isInteger(kdf.memoryKiB) ||
-    kdf.memoryKiB < 19456 ||
-    kdf.memoryKiB > 262144 ||
-    !Number.isInteger(kdf.iterations) ||
-    kdf.iterations < 2 ||
-    kdf.iterations > 16 ||
-    !Number.isInteger(kdf.parallelism) ||
-    kdf.parallelism < 1 ||
-    kdf.parallelism > 4 ||
-    !Number.isInteger(kdf.hashBytes) ||
-    kdf.hashBytes !== 32 ||
-    !Number.isInteger(kdf.saltBytes) ||
-    kdf.saltBytes !== 32 ||
+    !isSupportedArgon2Profile(kdf) ||
     !obj.vault?.wrappedDekByMaster?.ct ||
     !obj.vault?.wrappedDekByMaster?.iv ||
     !obj.vault?.wrappedDekByRecovery ||

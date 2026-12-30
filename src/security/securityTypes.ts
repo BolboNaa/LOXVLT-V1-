@@ -40,6 +40,30 @@ export const CONSTRAINED_ARGON2_PARAMS: Readonly<Argon2Params> = {
   hashBytes: AES_KEY_BYTES,
 };
 
+/**
+ * Explicit allowlist of Argon2id profiles LOXVLT accepts for unlock, rotation,
+ * and backup restore. Prevents resource-exhaustion (DoS) and downgrade parameters.
+ */
+export const SUPPORTED_ARGON2_PROFILES: ReadonlyArray<Readonly<Argon2Params>> = [
+  DEFAULT_ARGON2_PARAMS,
+  CONSTRAINED_ARGON2_PARAMS,
+];
+
+export function isSupportedArgon2Profile(params: unknown): params is Argon2Params {
+  if (!params || typeof params !== 'object') return false;
+  const p = params as Partial<Argon2Params>;
+  return SUPPORTED_ARGON2_PROFILES.some(
+    (allowed) =>
+      p.algorithm === allowed.algorithm &&
+      p.version === allowed.version &&
+      p.memoryKiB === allowed.memoryKiB &&
+      p.iterations === allowed.iterations &&
+      p.parallelism === allowed.parallelism &&
+      p.saltBytes === allowed.saltBytes &&
+      p.hashBytes === allowed.hashBytes
+  );
+}
+
 export interface CipherEnvelope {
   v: number;
   ct: string; // base64url ciphertext + GCM tag

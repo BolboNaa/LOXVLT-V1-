@@ -406,29 +406,36 @@ describe('LOXVLT Local Security Engine', () => {
   });
 
   it('enforces security hardening bounds across KDF, sharing, pairing, audit, and backups', async () => {
-    // 1. KDF downgrade, salt length, and DoS bounds
+    // 1. Strict KDF profile allowlist, salt length, and genuine cancellation
     const validSalt32 = bytesToBase64Url(new Uint8Array(32).fill(7));
     await expect(
       deriveMasterKek('Strong!Pass#2026', validSalt32, {
         ...CONSTRAINED_ARGON2_PARAMS,
         iterations: 1,
       })
-    ).rejects.toThrow(/iteration/i);
+    ).rejects.toThrow(/profile/i);
     await expect(
       deriveMasterKek('Strong!Pass#2026', validSalt32, {
         ...CONSTRAINED_ARGON2_PARAMS,
-        memoryKiB: 999_999,
+        memoryKiB: 262_144,
+        iterations: 16,
       })
-    ).rejects.toThrow(/safe limit/i);
+    ).rejects.toThrow(/profile/i);
     await expect(
       deriveMasterKek('Strong!Pass#2026', validSalt32, {
         ...CONSTRAINED_ARGON2_PARAMS,
         saltBytes: 16,
       })
-    ).rejects.toThrow(/saltBytes/i);
+    ).rejects.toThrow(/profile/i);
     await expect(
       deriveMasterKek('Strong!Pass#2026', 'AAAAAAAAAAAAAAAAAAAAAA', CONSTRAINED_ARGON2_PARAMS)
     ).rejects.toThrow(/32 bytes/i);
+
+    const ac = new AbortController();
+    ac.abort();
+    await expect(
+      deriveMasterKek('Strong!Pass#2026', validSalt32, CONSTRAINED_ARGON2_PARAMS, undefined, ac.signal)
+    ).rejects.toThrow(/cancelled/i);
 
     // 2. Weak sharing passphrase rejected
     await expect(
