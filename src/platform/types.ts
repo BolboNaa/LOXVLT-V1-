@@ -41,7 +41,15 @@ export interface NativeSecurityAdapter {
   }): Promise<KeystoreUnwrapResult>;
   deleteDeviceKey(alias: string): Promise<void>;
   generatePairingKeypair(alias: string): Promise<string>; // returns base64url SPKI public key
-  derivePairingSecret(alias: string, peerPublicKeySpki: string): Promise<string>; // base64url 32B
+  unwrapPairingEnvelope(params: {
+    alias: string;
+    peerPublicKeySpki: string;
+    saltBase64: string;
+    info: string;
+    aadBase64: string;
+    ciphertext: string;
+    iv: string;
+  }): Promise<string>; // returns unwrapped DEK base64url (shared secret stays native)
   setSecureScreen(enabled: boolean): Promise<void>;
   copySensitiveText(text: string, clearAfterSeconds: number): Promise<void>;
   clearClipboard(): Promise<void>;

@@ -9,14 +9,17 @@
 - **About LOXVLT & Developer:** Lists founder **Biplab Ghosh**, embedded LinkedIn logo link (`https://www.linkedin.com/in/biplab-ghosh-1a8519206`), and embedded Telegram logo link (`https://t.me/BiplabGhosh95`).
 
 ## Automated Verification Completed
-- `npx vitest run` — 7/7 tests passing (AES-256-GCM round-trip, unique IVs, tampered ciphertext/AAD/wrong-key rejection, Argon2id + BIP-39 24-word recovery, zero-reencryption master password rotation, ECDH P-256 + 6-digit SAS device pairing, CSPRNG password/passphrase generator w/ Favorite Phrase, UI-only password masking & audit score).
+- `npx vitest run` — unit tests passing (AES-256-GCM round-trip, unique IVs, tampered ciphertext/AAD/wrong-key rejection, Argon2id + exact 32-byte salt validation + BIP-39 / `LV1-...` recovery, zero-reencryption master password rotation, ECDH P-256 + 6-digit SAS device pairing, CSPRNG password/passphrase generator w/ Favorite Phrase, UI-only password masking, pattern-aware audit score, `#share=` PBKDF2 600k + DoS cap + expiry, and backup archive validation).
 - Static scan: zero `Math.random()` calls, zero `service_role` references in client code, zero `console.log()` calls.
+- `npm audit --audit-level=high` — 0 known vulnerabilities.
 - `tsc -b && vite build` — clean production build with dedicated `argon2Worker` ES worker chunk.
 - `npx cap sync android` — clean Capacitor 8 Android sync.
 
 ## Remaining Before Google Play Release
-- Physical Android device testing of `BiometricPrompt`, `KeyPermanentlyInvalidatedException`, StrongBox vs TEE fallback, and offline sync conflict handling.
-- Deploy `supabase/functions/delete-account` and `supabase/functions/revoke-device` via Supabase CLI.
-- Host `public/account-deletion.html`, `public/privacy-policy.html`, and `public/terms.html` over HTTPS.
+- Physical Android device testing of `BiometricPrompt`, `KeyPermanentlyInvalidatedException`, StrongBox vs TEE fallback, native ECDH pairing unwrap, backup export/restore, and offline sync conflict handling.
+- Apply `supabase/migrations/0002_security_hardening.sql` in Supabase SQL Editor.
+- Deploy & test `supabase/functions/delete-account` and `supabase/functions/revoke-device` via Supabase CLI (release blocker for complete auth-account deletion).
+- Add optional TOTP two-factor authentication (2FA) via Supabase Auth MFA.
+- Host `public/account-deletion.html`, `public/privacy-policy.html`, and `public/terms.html` on your dedicated HTTPS domain and complete Google Play Data Safety declarations.
 - Independent OWASP MASVS / MASTG security audit.
-- Generate upload signing key and build signed `.aab`.
+- Generate upload signing key and build signed `.aab` (`minifyEnabled true`, `shrinkResources true`).

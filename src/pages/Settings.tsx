@@ -15,12 +15,14 @@ import {
   Share2,
   Shield,
   Trash2,
+  Upload,
   User,
 } from 'lucide-react';
 import { useLoxvlt } from '../store/useLoxvltStore';
 import { exportEncryptedBackupJson, triggerBackupDownload } from '../services/backupService';
 import { SheetModal, Toggle } from '../components/common/UiPrimitives';
 import { ShareCredentialsModal } from '../components/settings/ShareCredentialsModal';
+import { RestoreBackupModal } from '../components/settings/RestoreBackupModal';
 
 export const Settings: React.FC = () => {
   const {
@@ -48,6 +50,7 @@ export const Settings: React.FC = () => {
   const [clipOpen, setClipOpen] = useState(false);
   const [revealOpen, setRevealOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [restoreOpen, setRestoreOpen] = useState(false);
 
   const appVersion = import.meta.env.VITE_APP_VERSION || '1.0.0';
 
@@ -55,8 +58,15 @@ export const Settings: React.FC = () => {
     if (!vaultBundle) return;
     try {
       const json = await exportEncryptedBackupJson(vaultBundle);
-      triggerBackupDownload(json);
-      showToast('Zero-knowledge encrypted backup downloaded.', 'success');
+      const method = await triggerBackupDownload(json);
+      showToast(
+        method === 'shared'
+          ? 'Encrypted backup ready to save or share.'
+          : method === 'copied'
+            ? 'Encrypted backup JSON copied to clipboard.'
+            : 'Zero-knowledge encrypted backup downloaded.',
+        'success'
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Backup export failed.', 'error');
     }
@@ -226,7 +236,22 @@ export const Settings: React.FC = () => {
               <Download className="w-4 h-4 text-cyan-400" />
               <div className="text-left">
                 <div className="text-sm font-semibold">Export Encrypted Backup</div>
-                <div className="text-[11px] text-[var(--text-muted)]">Download zero-knowledge archive</div>
+                <div className="text-[11px] text-[var(--text-muted)]">Save or share zero-knowledge archive</div>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[var(--text-muted)]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setRestoreOpen(true)}
+            className="w-full px-4 py-3.5 flex items-center justify-between cursor-pointer hover:bg-[var(--bg-card-hover)]"
+          >
+            <div className="flex items-center gap-3">
+              <Upload className="w-4 h-4 text-emerald-400" />
+              <div className="text-left">
+                <div className="text-sm font-semibold">Restore Encrypted Backup</div>
+                <div className="text-[11px] text-[var(--text-muted)]">Import records from a .json archive</div>
               </div>
             </div>
             <ChevronRight className="w-4 h-4 text-[var(--text-muted)]" />
@@ -428,6 +453,7 @@ export const Settings: React.FC = () => {
       </SheetModal>
 
       <ShareCredentialsModal open={shareOpen} onClose={() => setShareOpen(false)} />
+      <RestoreBackupModal open={restoreOpen} onClose={() => setRestoreOpen(false)} />
     </div>
   );
 };

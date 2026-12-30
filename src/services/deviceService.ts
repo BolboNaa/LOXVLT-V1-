@@ -154,6 +154,48 @@ export async function saveDevicePairingEnvelope(params: {
   if (error) throw new Error(`Failed to save device pairing envelope: ${error.message}`);
 }
 
+/**
+ * Poll Supabase for an incoming encrypted pairing envelope addressed to this new device & nonce.
+ */
+export async function pollDevicePairingEnvelope(params: {
+  userId: string;
+  targetDeviceId: string;
+  nonce: string;
+}): Promise<{ vaultId: string; envelope: DeviceKeyEnvelope } | null> {
+  if (!isSupabaseConfigured || !navigator.onLine) return null;
+  const sb = getSupabase();
+  const { data, error } = await sb
+    .from('trusted_devices')
+    .select('vault_id, device_key_envelope, pairing_nonce, pairing_status')
+    .eq('id', params.targetDeviceId)
+    .eq('user_id', params.userId)
+    .eq('pairing_nonce', params.nonce)
+    .eq('pairing_status', 'trusted')
+    .is('revoked_at', null)
+    .maybeSingle();
+  if (error || !data || !data.device_key_envelope) return null;
+  return {
+    vaultId: data.vault_id as string,
+    envelope: data.device_key_envelope as DeviceKeyEnvelope,
+  };
+}
+
+/**
+ * Clear the temporary pairing envelope & nonce from Supabase after the new device unwraps it.
+ */
+export async function clearDevicePairingEnvelope(params: {
+  userId: string;
+  targetDeviceId: string;
+}): Promise<void> {
+  if (!isSupabaseConfigured) return;
+  const sb = getSupabase();
+  await sb
+    .from('trusted_devices')
+    .update({ device_key_envelope: null, pairing_nonce: null })
+    .eq('id', params.targetDeviceId)
+    .eq('user_id', params.userId);
+}
+
 export async function requestRemoteAccountDeletion(): Promise<{ deletedViaEdge: boolean }> {
   const sb = getSupabase();
   try {

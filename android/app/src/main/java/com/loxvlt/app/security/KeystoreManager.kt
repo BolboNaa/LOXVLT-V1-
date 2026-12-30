@@ -143,6 +143,64 @@ class KeystoreManager(private val context: Context) {
         return pair.public.encoded
     }
 
+    /**
+     * Performs ECDH P-256 agreement, RFC 5869 HKDF-SHA256, and AES-256-GCM unwrap
+     * strictly inside native Kotlin so the raw ECDH shared secret and wrap key
+     * NEVER cross the Capacitor JavaScript bridge.
+     */
+    fun unwrapPairingEnvelope(
+        alias: String,
+        peerPublicSpki: ByteArray,
+        salt: ByteArray,
+        info: ByteArray,
+        aad: ByteArray,
+        ciphertextWithTag: ByteArray,
+        iv: ByteArray
+    ): ByteArray {
+        val sharedSecret = derivePairingSharedSecret(alias, peerPublicSpki)
+        val wrapKeyBytes = hkdfSha256(sharedSecret, salt, info, 32)
+        java.util.Arrays.fill(sharedSecret, 0.toByte())
+        return try {
+            val secretKey = javax.crypto.spec.SecretKeySpec(wrapKeyBytes, "AES")
+            val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+            if (aad.isNotEmpty()) cipher.updateAAD(aad)
+            cipher.doFinal(ciphertextWithTag)
+        } finally {
+            java.util.Arrays.fill(wrapKeyBytes, 0.toByte())
+        }
+    }
+
+    private fun hkdfSha256(ikm: ByteArray, salt: ByteArray, info: ByteArray, length: Int): ByteArray {
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        val actualSalt = if (salt.isNotEmpty()) salt else ByteArray(32)
+        mac.init(javax.crypto.spec.SecretKeySpec(actualSalt, "HmacSHA256"))
+        val prk = mac.doFinal(ikm)
+        return try {
+            val out = ByteArray(length)
+            var t = ByteArray(0)
+            var offset = 0
+            var counter: Byte = 1
+            while (offset < length) {
+                mac.init(javax.crypto.spec.SecretKeySpec(prk, "HmacSHA256"))
+                mac.update(t)
+                mac.update(info)
+                mac.update(counter)
+                val next = mac.doFinal()
+                java.util.Arrays.fill(t, 0.toByte())
+                t = next
+                val copyLen = minOf(t.size, length - offset)
+                System.arraycopy(t, 0, out, offset, copyLen)
+                offset += copyLen
+                counter++
+            }
+            java.util.Arrays.fill(t, 0.toByte())
+            out
+        } finally {
+            java.util.Arrays.fill(prk, 0.toByte())
+        }
+    }
+
     fun derivePairingSharedSecret(alias: String, peerPublicSpki: ByteArray): ByteArray {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             throw UnsupportedOperationException("Keystore ECDH requires Android 12 (API 31+).")

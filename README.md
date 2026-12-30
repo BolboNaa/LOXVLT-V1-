@@ -1,6 +1,6 @@
 # LOXVLT — Zero-Knowledge Android Password Manager
 
-**Founder & Developer:** Viplab    
+**Founder & Developer:** Biplab Ghosh  
 **LinkedIn:** https://www.linkedin.com/in/biplab-ghosh-1a8519206  
 **Telegram:** https://t.me/BiplabGhosh95  
 
@@ -10,19 +10,19 @@
 
 - **Zero-Knowledge Encryption:** Every credential, username, user ID, website URL, note, category name/icon, and generator favorite phrase is encrypted locally with **AES-256-GCM** (unique 96-bit CSPRNG IV + domain-bound AAD) before storage or cloud synchronization.
 - **Key Hierarchy:**
-  - Supabase account password is completely separate from the Master Password.
+  - Account login password is kept separate from the Master Password (enforced locally during setup and rotation).
   - Random **256-bit Vault DEK** generated once at vault creation.
-  - **Argon2id** (64 MiB / t=3 / p=1 in a dedicated Web Worker via `hash-wasm`) derives `KEK_master` to wrap the DEK.
-  - Master password rotation **re-wraps the DEK only** without re-encrypting stored credentials.
+  - **Argon2id** derives `KEK_master` to wrap the DEK using an adaptive profile: **64 MiB / t=3 / p=1** in a desktop Web Worker (`hash-wasm`), or **19 MiB / t=2 / p=1** (OWASP minimum) cooperative pure-JS (`@noble/hashes`) on mobile/constrained WebViews so phones never freeze or run out of memory.
+  - Note: A desktop-created 64 MiB vault can be slower on older phones; rotating the Master Password from that phone cleanly re-wraps the DEK with the device's profile without re-encrypting any stored credentials.
   - **HKDF-SHA256** derives purpose-bound sub-keys (`cred`, `cat`, `meta`).
-- **Recovery System:** Audited **BIP-39 24-word recovery phrase** (`@scure/bip39`, 256-bit entropy + checksum) independently wraps the DEK. Setup requires verifying 3 randomly selected words.
+- **Recovery System:** Supports both checksummed **`LV1-...` Recovery Codes** (256-bit CSPRNG entropy + 24-bit SHA-256 checksum) and audited **BIP-39 24-word recovery phrases** (`@scure/bip39`). Unlocking via recovery lets you reset a forgotten Master Password directly.
 - **Android Native Security (Kotlin Capacitor Plugin):**
-  - `KeystoreManager.kt`: Non-exportable AES-256-GCM keys in `AndroidKeyStore` (StrongBox preferred, TEE fallback) + ECDH P-256 pairing keys (API 31+).
+  - `KeystoreManager.kt`: Non-exportable AES-256-GCM keys in `AndroidKeyStore` (StrongBox preferred, TEE fallback) + native ECDH P-256 pairing unwrap (API 31+, keeping shared secrets inside native code).
   - `BiometricManager.kt`: AndroidX `BiometricPrompt` bound to `CryptoObject` (`BIOMETRIC_STRONG`), handling `KeyPermanentlyInvalidatedException`.
-  - `ClipboardSecurityHelper.kt`: `ClipDescription.EXTRA_IS_SENSITIVE` (Android 13+) + scheduled auto-clear.
+  - `ClipboardSecurityHelper.kt`: `ClipDescription.EXTRA_IS_SENSITIVE` (Android 13+) + hash-checked auto-clear.
   - `FLAG_SECURE` enabled in `MainActivity.java` to hide vault screens from recent-app previews.
-  - `android:allowBackup="false"` + `backup_rules.xml` + `data_extraction_rules.xml`.
-- **Supabase Backend:** PostgreSQL with strict **RLS + FORCE RLS** (`auth.uid()` ownership checks), immutability triggers, monotonic `key_version` enforcement, and zero-knowledge Edge Functions (`delete-account`, `revoke-device`).
+  - `android:allowBackup="false"` + `backup_rules.xml` + `data_extraction_rules.xml` + HTTPS-only `network_security_config.xml`.
+- **Supabase Backend:** PostgreSQL with strict **RLS + FORCE RLS** (`auth.uid()` ownership checks), immutability triggers, size limits, strict monotonic `key_version` enforcement, and zero-knowledge Edge Functions (`delete-account`, `revoke-device`).
 
 ---
 

@@ -288,8 +288,21 @@ export async function deriveMasterKek(
   if (!Number.isInteger(params.hashBytes) || params.hashBytes !== 32) {
     throw new SecurityError('UNSAFE_KDF_PARAMS', 'Argon2id output length must be 32 bytes.');
   }
+  if (!Number.isInteger(params.saltBytes) || params.saltBytes !== KDF_SALT_BYTES) {
+    throw new SecurityError(
+      'UNSAFE_KDF_PARAMS',
+      `Argon2id saltBytes must be exactly ${KDF_SALT_BYTES} bytes.`
+    );
+  }
 
   const salt = base64UrlToBytes(saltBase64Url);
+  if (salt.byteLength !== KDF_SALT_BYTES) {
+    zeroBytes(salt);
+    throw new SecurityError(
+      'INVALID_KDF_SALT',
+      `Stored Argon2id salt must decode to exactly ${KDF_SALT_BYTES} bytes.`
+    );
+  }
   try {
     if (!isMobileOrConstrainedDevice() && typeof Worker !== 'undefined') {
       try {
@@ -318,6 +331,13 @@ export async function deriveMasterKekForNewVault(
   onProgress?: (label: string) => void
 ): Promise<{ kekBytes: Uint8Array; usedParams: Argon2Params }> {
   const salt = base64UrlToBytes(saltBase64Url);
+  if (salt.byteLength !== KDF_SALT_BYTES) {
+    zeroBytes(salt);
+    throw new SecurityError(
+      'INVALID_KDF_SALT',
+      `Argon2id salt must decode to exactly ${KDF_SALT_BYTES} bytes.`
+    );
+  }
   try {
     const mobile = isMobileOrConstrainedDevice();
     const startParams = preferredParams

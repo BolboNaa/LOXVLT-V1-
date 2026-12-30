@@ -28,7 +28,15 @@ interface LoxvltSecurityPluginInterface {
   }): Promise<KeystoreUnwrapResult>;
   deleteDeviceKey(options: { alias: string }): Promise<void>;
   generatePairingKeypair(options: { alias: string }): Promise<{ publicKeySpki: string }>;
-  derivePairingSecret(options: { alias: string; peerPublicKeySpki: string }): Promise<{ secretBase64: string }>;
+  unwrapPairingEnvelope(options: {
+    alias: string;
+    peerPublicKeySpki: string;
+    saltBase64: string;
+    info: string;
+    aadBase64: string;
+    ciphertext: string;
+    iv: string;
+  }): Promise<{ dekBase64: string }>;
   setSecureScreen(options: { enabled: boolean }): Promise<void>;
   copySensitiveText(options: { text: string; clearAfterSeconds: number }): Promise<void>;
   clearClipboard(): Promise<void>;
@@ -81,9 +89,17 @@ export class AndroidSecurityAdapter implements NativeSecurityAdapter {
     return res.publicKeySpki;
   }
 
-  async derivePairingSecret(alias: string, peerPublicKeySpki: string): Promise<string> {
-    const res = await LoxvltSecurity.derivePairingSecret({ alias, peerPublicKeySpki });
-    return res.secretBase64;
+  async unwrapPairingEnvelope(params: {
+    alias: string;
+    peerPublicKeySpki: string;
+    saltBase64: string;
+    info: string;
+    aadBase64: string;
+    ciphertext: string;
+    iv: string;
+  }): Promise<string> {
+    const res = await LoxvltSecurity.unwrapPairingEnvelope(params);
+    return res.dekBase64;
   }
 
   setSecureScreen(enabled: boolean): Promise<void> {

@@ -220,18 +220,57 @@ class LoxvltSecurityPlugin : Plugin() {
 
     @PluginMethod
     fun derivePairingSecret(call: PluginCall) {
+        // Disabled intentionally so raw ECDH shared secrets never cross the JS bridge.
+        call.reject("Raw ECDH secret export is disabled. Use unwrapPairingEnvelope instead.")
+    }
+
+    @PluginMethod
+    fun unwrapPairingEnvelope(call: PluginCall) {
         val alias = requireValidAlias(call) ?: return
         val peerB64 = call.getString("peerPublicKeySpki")
             ?: return call.reject("peerPublicKeySpki is required")
-        var secret: ByteArray? = null
+        val saltB64 = call.getString("saltBase64") ?: return call.reject("saltBase64 is required")
+        val infoStr = call.getString("info") ?: "loxvlt:device-pairing:v1"
+        val aadB64 = call.getString("aadBase64") ?: ""
+        val ctB64 = call.getString("ciphertext") ?: return call.reject("ciphertext is required")
+        val ivB64 = call.getString("iv") ?: return call.reject("iv is required")
+
+        var peerBytes: ByteArray? = null
+        var saltBytes: ByteArray? = null
+        var aadBytes: ByteArray? = null
+        var ctBytes: ByteArray? = null
+        var ivBytes: ByteArray? = null
+        var infoBytes: ByteArray? = null
+        var dekBytes: ByteArray? = null
         try {
-            val peerBytes = decodeB64Url(peerB64)
-            secret = keystoreManager.derivePairingSharedSecret(alias, peerBytes)
-            call.resolve(JSObject().put("secretBase64", encodeB64Url(secret)))
+            peerBytes = decodeB64Url(peerB64)
+            saltBytes = decodeB64Url(saltB64)
+            aadBytes = if (aadB64.isNotEmpty()) decodeB64Url(aadB64) else ByteArray(0)
+            ctBytes = decodeB64Url(ctB64)
+            ivBytes = decodeB64Url(ivB64)
+            infoBytes = infoStr.toByteArray(Charsets.UTF_8)
+            dekBytes = keystoreManager.unwrapPairingEnvelope(
+                alias = alias,
+                peerPublicSpki = peerBytes,
+                salt = saltBytes,
+                info = infoBytes,
+                aad = aadBytes,
+                ciphertextWithTag = ctBytes,
+                iv = ivBytes
+            )
+            // Delete ephemeral pairing key immediately after unwrap
+            keystoreManager.deleteKey(alias)
+            call.resolve(JSObject().put("dekBase64", encodeB64Url(dekBytes)))
         } catch (e: Exception) {
-            call.reject("ECDH agreement failed: ${e.message}", e)
+            call.reject("Native pairing unwrap failed: ${e.message}", e)
         } finally {
-            secret?.let { Arrays.fill(it, 0.toByte()) }
+            peerBytes?.let { Arrays.fill(it, 0.toByte()) }
+            saltBytes?.let { Arrays.fill(it, 0.toByte()) }
+            aadBytes?.let { Arrays.fill(it, 0.toByte()) }
+            ctBytes?.let { Arrays.fill(it, 0.toByte()) }
+            ivBytes?.let { Arrays.fill(it, 0.toByte()) }
+            infoBytes?.let { Arrays.fill(it, 0.toByte()) }
+            dekBytes?.let { Arrays.fill(it, 0.toByte()) }
         }
     }
 

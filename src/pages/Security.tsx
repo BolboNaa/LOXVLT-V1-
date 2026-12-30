@@ -37,6 +37,7 @@ export const Security: React.FC = () => {
     refreshDevices,
     revokeDevice,
     changeMasterPassword,
+    unlockedViaRecovery,
     rotateRecoveryKey,
     lockVault,
     showToast,
@@ -83,6 +84,10 @@ export const Security: React.FC = () => {
   const handleChangeMaster = async (e: React.FormEvent) => {
     e.preventDefault();
     setPwdErr(null);
+    if (!unlockedViaRecovery && !curPwd) {
+      setPwdErr('Enter your current master password.');
+      return;
+    }
     if (newPwd.length < 10) {
       setPwdErr('New master password must be at least 10 characters.');
       return;
@@ -474,23 +479,31 @@ export const Security: React.FC = () => {
       <SheetModal
         open={changePwdOpen}
         onClose={() => setChangePwdOpen(false)}
-        title="Change Master Password"
+        title={unlockedViaRecovery ? 'Reset Master Password' : 'Change Master Password'}
         subtitle="Re-wraps your Vault DEK without re-encrypting every credential"
       >
         <form onSubmit={handleChangeMaster} className="space-y-3">
+          {unlockedViaRecovery && (
+            <div className="rounded-xl border border-emerald-400/35 bg-emerald-500/12 px-3 py-2 text-xs text-emerald-300">
+              Unlocked via Recovery Key — set a brand-new Master Password now (old password not
+              required).
+            </div>
+          )}
           {pwdErr && (
             <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
               {pwdErr}
             </div>
           )}
-          <input
-            type="password"
-            className="lox-input"
-            placeholder="Current Master Password"
-            value={curPwd}
-            onChange={(e) => setCurPwd(e.target.value)}
-            required
-          />
+          {!unlockedViaRecovery && (
+            <input
+              type="password"
+              className="lox-input"
+              placeholder="Current Master Password"
+              value={curPwd}
+              onChange={(e) => setCurPwd(e.target.value)}
+              required
+            />
+          )}
           <input
             type="password"
             className="lox-input"
@@ -508,7 +521,11 @@ export const Security: React.FC = () => {
             required
           />
           <button type="submit" disabled={pwdBusy} className="lox-btn-primary w-full">
-            {pwdBusy ? 'Re-wrapping Vault Key…' : 'Rotate Master Password'}
+            {pwdBusy
+              ? 'Re-wrapping Vault Key…'
+              : unlockedViaRecovery
+                ? 'Save New Master Password'
+                : 'Rotate Master Password'}
           </button>
         </form>
       </SheetModal>

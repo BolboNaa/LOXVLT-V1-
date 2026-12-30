@@ -45,7 +45,7 @@ export class WebFallbackAdapter implements NativeSecurityAdapter {
     throw new Error('Native Keystore ECDH pairing requires the Android app.');
   }
 
-  async derivePairingSecret(): Promise<string> {
+  async unwrapPairingEnvelope(): Promise<string> {
     throw new Error('Native Keystore ECDH pairing requires the Android app.');
   }
 

@@ -35,8 +35,15 @@ export function randomBytes(length: number): Uint8Array {
   return out;
 }
 
-/** Copy Uint8Array into a plain ArrayBuffer-backed view required by strict TS lib types. */
+/** Avoid unnecessary copies when bytes already own an exact plain ArrayBuffer. */
 function toBufferSource(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  if (
+    bytes.buffer instanceof ArrayBuffer &&
+    bytes.byteOffset === 0 &&
+    bytes.byteLength === bytes.buffer.byteLength
+  ) {
+    return bytes as Uint8Array<ArrayBuffer>;
+  }
   const copy = new Uint8Array(new ArrayBuffer(bytes.byteLength));
   copy.set(bytes);
   return copy;
@@ -83,10 +90,14 @@ export function generateUuid(): string {
     return c.randomUUID();
   }
   const b = randomBytes(16);
-  b[6] = (b[6] & 0x0f) | 0x40;
-  b[8] = (b[8] & 0x3f) | 0x80;
-  const hex = bytesToHex(b);
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  try {
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    const hex = bytesToHex(b);
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  } finally {
+    zeroBytes(b);
+  }
 }
 
 /**
@@ -124,13 +135,18 @@ export async function importAesGcmKey(rawKey: Uint8Array, extractable = false): 
       `AES-256-GCM key must be exactly ${AES_KEY_BYTES} bytes.`
     );
   }
-  return getCrypto().subtle.importKey(
-    'raw',
-    toBufferSource(rawKey),
-    { name: 'AES-GCM', length: 256 },
-    extractable,
-    ['encrypt', 'decrypt']
-  );
+  const keyView = toBufferSource(rawKey);
+  try {
+    return await getCrypto().subtle.importKey(
+      'raw',
+      keyView,
+      { name: 'AES-GCM', length: 256 },
+      extractable,
+      ['encrypt', 'decrypt']
+    );
+  } finally {
+    if (keyView !== rawKey) zeroBytes(keyView);
+  }
 }
 
 /**
@@ -142,22 +158,30 @@ export async function aesGcmEncrypt(
   aad: Uint8Array
 ): Promise<CipherEnvelope> {
   const iv = randomBytes(GCM_IV_BYTES);
-  const cipherBuffer = await getCrypto().subtle.encrypt(
-    {
-      name: 'AES-GCM',
-      iv: toBufferSource(iv),
-      additionalData: toBufferSource(aad),
-      tagLength: GCM_TAG_BITS,
-    },
-    key,
-    toBufferSource(plaintext)
-  );
-  const ctBytes = new Uint8Array(cipherBuffer);
-  return {
-    v: ENCRYPTION_VERSION,
-    ct: bytesToBase64Url(ctBytes),
-    iv: bytesToBase64Url(iv),
-  };
+  const ptView = toBufferSource(plaintext);
+  const aadView = toBufferSource(aad);
+  try {
+    const cipherBuffer = await getCrypto().subtle.encrypt(
+      {
+        name: 'AES-GCM',
+        iv: toBufferSource(iv),
+        additionalData: aadView,
+        tagLength: GCM_TAG_BITS,
+      },
+      key,
+      ptView
+    );
+    const ctBytes = new Uint8Array(cipherBuffer);
+    return {
+      v: ENCRYPTION_VERSION,
+      ct: bytesToBase64Url(ctBytes),
+      iv: bytesToBase64Url(iv),
+    };
+  } finally {
+    zeroBytes(iv);
+    if (ptView !== plaintext) zeroBytes(ptView);
+    if (aadView !== aad) zeroBytes(aadView);
+  }
 }
 
 /**
@@ -173,15 +197,17 @@ export async function aesGcmDecrypt(
   }
   const iv = base64UrlToBytes(envelope.iv);
   if (iv.byteLength !== GCM_IV_BYTES) {
+    zeroBytes(iv);
     throw new SecurityError('INVALID_IV', `Expected ${GCM_IV_BYTES}-byte GCM IV.`);
   }
   const ciphertext = base64UrlToBytes(envelope.ct);
+  const aadView = toBufferSource(aad);
   try {
     const plainBuffer = await getCrypto().subtle.decrypt(
       {
         name: 'AES-GCM',
         iv: toBufferSource(iv),
-        additionalData: toBufferSource(aad),
+        additionalData: aadView,
         tagLength: GCM_TAG_BITS,
       },
       key,
@@ -193,6 +219,10 @@ export async function aesGcmDecrypt(
       'DECRYPTION_FAILED',
       'Authentication tag verification failed: wrong key, invalid passphrase, or corrupted data.'
     );
+  } finally {
+    zeroBytes(iv);
+    zeroBytes(ciphertext);
+    if (aadView !== aad) zeroBytes(aadView);
   }
 }
 
@@ -206,23 +236,37 @@ export async function hkdfSha256(
   lengthBytes = AES_KEY_BYTES
 ): Promise<Uint8Array> {
   const subtle = getCrypto().subtle;
-  const baseKey = await subtle.importKey('raw', toBufferSource(ikm), 'HKDF', false, ['deriveBits']);
-  const bits = await subtle.deriveBits(
-    {
-      name: 'HKDF',
-      hash: 'SHA-256',
-      salt: toBufferSource(salt),
-      info: toBufferSource(utf8ToBytes(info)),
-    },
-    baseKey,
-    lengthBytes * 8
-  );
-  return new Uint8Array(bits);
+  const ikmView = toBufferSource(ikm);
+  const saltView = toBufferSource(salt);
+  const infoBytes = utf8ToBytes(info);
+  try {
+    const baseKey = await subtle.importKey('raw', ikmView, 'HKDF', false, ['deriveBits']);
+    const bits = await subtle.deriveBits(
+      {
+        name: 'HKDF',
+        hash: 'SHA-256',
+        salt: saltView,
+        info: toBufferSource(infoBytes),
+      },
+      baseKey,
+      lengthBytes * 8
+    );
+    return new Uint8Array(bits);
+  } finally {
+    if (ikmView !== ikm) zeroBytes(ikmView);
+    if (saltView !== salt) zeroBytes(saltView);
+    zeroBytes(infoBytes);
+  }
 }
 
 export async function sha256(data: Uint8Array): Promise<Uint8Array> {
-  const digest = await getCrypto().subtle.digest('SHA-256', toBufferSource(data));
-  return new Uint8Array(digest);
+  const view = toBufferSource(data);
+  try {
+    const digest = await getCrypto().subtle.digest('SHA-256', view);
+    return new Uint8Array(digest);
+  } finally {
+    if (view !== data) zeroBytes(view);
+  }
 }
 
 /**
@@ -231,10 +275,15 @@ export async function sha256(data: Uint8Array): Promise<Uint8Array> {
  */
 export async function sha1HexUpper(text: string): Promise<string> {
   const data = utf8ToBytes(text);
-  const digest = await getCrypto().subtle.digest('SHA-1', toBufferSource(data));
-  const out = bytesToHex(new Uint8Array(digest)).toUpperCase();
-  zeroBytes(data);
-  return out;
+  let digestBytes: Uint8Array | null = null;
+  try {
+    const digest = await getCrypto().subtle.digest('SHA-1', toBufferSource(data));
+    digestBytes = new Uint8Array(digest);
+    return bytesToHex(digestBytes).toUpperCase();
+  } finally {
+    zeroBytes(data);
+    if (digestBytes) zeroBytes(digestBytes);
+  }
 }
 
 /**
@@ -263,17 +312,21 @@ export async function deriveEcdhSharedSecret(
 ): Promise<Uint8Array> {
   const subtle = getCrypto().subtle;
   const peerBytes = base64UrlToBytes(peerPublicKeySpki);
-  const peerKey = await subtle.importKey(
-    'spki',
-    toBufferSource(peerBytes),
-    { name: 'ECDH', namedCurve: 'P-256' },
-    false,
-    []
-  );
-  const bits = await subtle.deriveBits(
-    { name: 'ECDH', public: peerKey },
-    privateKey,
-    256
-  );
-  return new Uint8Array(bits);
+  try {
+    const peerKey = await subtle.importKey(
+      'spki',
+      toBufferSource(peerBytes),
+      { name: 'ECDH', namedCurve: 'P-256' },
+      false,
+      []
+    );
+    const bits = await subtle.deriveBits(
+      { name: 'ECDH', public: peerKey },
+      privateKey,
+      256
+    );
+    return new Uint8Array(bits);
+  } finally {
+    zeroBytes(peerBytes);
+  }
 }

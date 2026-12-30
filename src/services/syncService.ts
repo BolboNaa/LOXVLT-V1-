@@ -275,14 +275,132 @@ export async function updateRemoteVaultMeta(
 }
 
 /**
+ * Persist an encrypted record strictly in the local cache (no revision bump, no cloud upload).
+ * Used for metadata like lastAccessedAt so simply viewing/copying a credential never overwrites cloud edits.
+ */
+export async function saveLocalOnlyRecord(
+  table: 'encrypted_credentials' | 'encrypted_categories',
+  record: EncryptedDbRecord
+): Promise<void> {
+  if (table === 'encrypted_credentials') {
+    await putEncryptedCredential(record).catch(() => undefined);
+  } else {
+    await putEncryptedCategory(record).catch(() => undefined);
+  }
+}
+
+type RevisionPushResult =
+  | { status: 'ok' }
+  | { status: 'conflict'; remote?: EncryptedDbRecord }
+  | { status: 'error'; message: string };
+
+/**
+ * Optimistic compare-and-swap write so a stale offline device cannot silently
+ * overwrite a newer password saved from another device.
+ */
+async function pushRecordWithRevisionCheck(
+  userId: string,
+  table: 'encrypted_credentials' | 'encrypted_categories',
+  record: EncryptedDbRecord
+): Promise<RevisionPushResult> {
+  const sb = getSupabase();
+  const payload = {
+    id: record.id,
+    vault_id: record.vaultId,
+    user_id: userId,
+    ciphertext: record.ciphertext,
+    iv: record.iv,
+    encryption_version: record.encryptionVersion,
+    revision: record.revision,
+    is_deleted: record.isDeleted,
+    client_updated_at: record.clientUpdatedAt,
+  };
+
+  if (record.revision <= 1) {
+    const { error } = await withNetTimeout(
+      sb.from(table).insert(payload),
+      NET_TIMEOUT_MS,
+      'Cloud sync timed out.'
+    );
+    if (!error) return { status: 'ok' };
+    // Duplicate key (23505): another device already created this record
+    if ((error as { code?: string }).code === '23505') {
+      const existingRes = await withNetTimeout(
+        sb.from(table).select('*').eq('id', record.id).eq('user_id', userId).maybeSingle(),
+        NET_TIMEOUT_MS,
+        'Cloud conflict check timed out.'
+      );
+      if (existingRes.data) {
+        return { status: 'conflict', remote: fromRemoteEncrypted(existingRes.data as RemoteEncryptedRow) };
+      }
+      return { status: 'conflict' };
+    }
+    return { status: 'error', message: error.message };
+  }
+
+  // Only update if the cloud revision is strictly older than our local revision
+  const { data, error } = await withNetTimeout(
+    sb
+      .from(table)
+      .update({
+        ciphertext: payload.ciphertext,
+        iv: payload.iv,
+        encryption_version: payload.encryption_version,
+        revision: payload.revision,
+        is_deleted: payload.is_deleted,
+        client_updated_at: payload.client_updated_at,
+      })
+      .eq('id', record.id)
+      .eq('user_id', userId)
+      .lt('revision', record.revision)
+      .select('id')
+      .maybeSingle(),
+    NET_TIMEOUT_MS,
+    'Cloud sync timed out.'
+  );
+  if (error) return { status: 'error', message: error.message };
+  if (data) return { status: 'ok' };
+
+  // Either row doesn't exist remotely yet (e.g. offline creation edited before first sync)
+  // OR remote revision is >= local revision (true conflict — never overwrite!).
+  const existingRes = await withNetTimeout(
+    sb.from(table).select('*').eq('id', record.id).eq('user_id', userId).maybeSingle(),
+    NET_TIMEOUT_MS,
+    'Cloud conflict check timed out.'
+  );
+  if (existingRes.error) {
+    return { status: 'error', message: existingRes.error.message };
+  }
+  if (!existingRes.data) {
+    const insertRes = await withNetTimeout(
+      sb.from(table).insert(payload),
+      NET_TIMEOUT_MS,
+      'Cloud sync timed out.'
+    );
+    if (!insertRes.error) return { status: 'ok' };
+    return { status: 'error', message: insertRes.error.message };
+  }
+  return {
+    status: 'conflict',
+    remote: fromRemoteEncrypted(existingRes.data as RemoteEncryptedRow),
+  };
+}
+
+/**
  * Persist an encrypted record locally (fail-soft if IndexedDB is blocked),
- * queue for cloud sync, and push immediately if online.
+ * queue for cloud sync, and push immediately if online with revision checking.
  */
 export async function saveAndQueueRecord(
   userId: string,
   table: 'encrypted_credentials' | 'encrypted_categories',
   record: EncryptedDbRecord
-): Promise<{ synced: boolean; cachedLocally: boolean; syncError?: string }> {
+): Promise<{
+  synced: boolean;
+  cachedLocally: boolean;
+  conflict?: boolean;
+  remoteConflictRecord?: EncryptedDbRecord;
+  syncError?: string;
+}> {
   let cachedLocally = true;
   if (table === 'encrypted_credentials') {
     await putEncryptedCredential(record).catch(() => {
@@ -307,30 +425,25 @@ export async function saveAndQueueRecord(
   }
 
   try {
-    const sb = getSupabase();
-    const { error } = await withNetTimeout(
-      sb.from(table).upsert(
-        {
-          id: record.id,
-          vault_id: record.vaultId,
-          user_id: userId,
-          ciphertext: record.ciphertext,
-          iv: record.iv,
-          encryption_version: record.encryptionVersion,
-          revision: record.revision,
-          is_deleted: record.isDeleted,
-          client_updated_at: record.clientUpdatedAt,
-        },
-        { onConflict: 'id' }
-      ),
-      NET_TIMEOUT_MS,
-      'Cloud sync timed out.'
-    );
-    if (error) {
-      return { synced: false, cachedLocally, syncError: error.message };
+    const res = await pushRecordWithRevisionCheck(userId, table, record);
+    if (res.status === 'ok') {
+      await removePendingSyncMutation(queueId).catch(() => undefined);
+      return { synced: true, cachedLocally };
     }
-    await removePendingSyncMutation(queueId).catch(() => undefined);
-    return { synced: true, cachedLocally };
+    if (res.status === 'conflict') {
+      await removePendingSyncMutation(queueId).catch(() => undefined);
+      if (res.remote) {
+        await saveLocalOnlyRecord(table, res.remote);
+      }
+      return {
+        synced: false,
+        cachedLocally,
+        conflict: true,
+        remoteConflictRecord: res.remote,
+        syncError: 'A newer version exists in the cloud. Synced the latest version instead of overwriting it.',
+      };
+    }
+    return { synced: false, cachedLocally, syncError: res.message };
   } catch {
     return { synced: false, cachedLocally };
   }
@@ -360,27 +473,16 @@ export async function synchronizeVault(
 
     for (const item of queue) {
       if (item.record.vaultId !== vaultId) continue;
-      const { error } = await withNetTimeout(
-        sb.from(item.table).upsert(
-          {
-            id: item.record.id,
-            vault_id: item.record.vaultId,
-            user_id: userId,
-            ciphertext: item.record.ciphertext,
-            iv: item.record.iv,
-            encryption_version: item.record.encryptionVersion,
-            revision: item.record.revision,
-            is_deleted: item.record.isDeleted,
-            client_updated_at: item.record.clientUpdatedAt,
-          },
-          { onConflict: 'id' }
-        ),
-        NET_TIMEOUT_MS,
-        'Cloud sync timed out while pushing queued changes.'
-      );
-      if (!error) {
+      const res = await pushRecordWithRevisionCheck(userId, item.table, item.record);
+      if (res.status === 'ok') {
         await removePendingSyncMutation(item.queueId).catch(() => undefined);
         pushed++;
+      } else if (res.status === 'conflict') {
+        await removePendingSyncMutation(item.queueId).catch(() => undefined);
+        if (res.remote) {
+          await saveLocalOnlyRecord(item.table, res.remote);
+        }
+        conflictsResolved++;
       }
     }
 

@@ -274,6 +274,8 @@ export function validateEncryptedBackupArchive(raw: string): EncryptedBackupArch
     kdf.parallelism > 4 ||
     !Number.isInteger(kdf.hashBytes) ||
     kdf.hashBytes !== 32 ||
+    !Number.isInteger(kdf.saltBytes) ||
+    kdf.saltBytes !== 32 ||
     !obj.vault?.wrappedDekByMaster?.ct ||
     !obj.vault?.wrappedDekByMaster?.iv ||
     !obj.vault?.wrappedDekByRecovery ||

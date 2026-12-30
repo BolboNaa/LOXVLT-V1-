@@ -6,6 +6,7 @@ import { StatusBar, Style } from '@capacitor/status-bar';
 import {
   base64UrlToBytes,
   bytesToBase64Url,
+  bytesToHex,
   createDefaultCategories,
   decryptCategoryRecord,
   decryptCredentialRecord,
@@ -18,6 +19,7 @@ import {
   initializeVaultKeyBundle,
   isRecoveryEnvelopeConfigured,
   rotateMasterPasswordWrap,
+  sha256,
   unwrapDekWithMasterPassword,
   unwrapDekWithRecoveryKey,
   utf8ToBytes,
@@ -58,6 +60,7 @@ import {
   createRemoteVaultBundle,
   fetchRemoteVaultBundle,
   saveAndQueueRecord,
+  saveLocalOnlyRecord,
   synchronizeVault,
   updateRemoteMasterWrap,
   updateRemoteRecoveryWrap,
@@ -161,6 +164,7 @@ interface LoxvltContextValue {
     targetStage: 'signup' | 'login'
   ) => void;
   // Security ops
+  unlockedViaRecovery: boolean;
   changeMasterPassword: (currentPassword: string, newPassword: string) => Promise<void>;
   rotateRecoveryKey: (
     newSecret: string,
@@ -172,6 +176,11 @@ interface LoxvltContextValue {
   refreshDevices: () => Promise<void>;
   revokeDevice: (deviceId: string) => Promise<void>;
   exportDekForPairing: () => Uint8Array | null;
+  completePairingUnlock: (dek: Uint8Array, deviceId: string) => Promise<void>;
+  importBackupRecords: (
+    creds: CredentialRecord[],
+    cats: CategoryRecord[]
+  ) => Promise<{ importedCreds: number; importedCats: number; skippedDupes: number }>;
   verifyMasterPassword: (password: string) => Promise<boolean>;
   deleteAccountPermanently: (
     masterPassword: string,
@@ -226,6 +235,9 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [pendingSharedCount, setPendingSharedCount] = useState(0);
   const inactivityTimerRef = useRef<number | null>(null);
   const lastHiddenAtRef = useRef<number | null>(null);
+  // Ephemeral one-way SHA-256 digest of the account login password (memory-only, cleared on lock/logout)
+  const accountPwdDigestRef = useRef<string | null>(null);
+  const [unlockedViaRecovery, setUnlockedViaRecovery] = useState(false);
 
   const showToast = useCallback((text: string, tone: ToastMessage['tone'] = 'info') => {
     const id = generateUuid();
@@ -290,6 +302,8 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     dekRef.current = null;
     subKeysRef.current = null;
     pendingMasterPasswordRef.current = '';
+    accountPwdDigestRef.current = null;
+    setUnlockedViaRecovery(false);
     setPendingRecoveryPhrase('');
     setCredentials([]);
     setCategories([]);
@@ -481,10 +495,23 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   }, []);
 
+  const hashForReuseCheck = useCallback(async (secret: string): Promise<string> => {
+    const bytes = utf8ToBytes(secret);
+    let digest: Uint8Array | null = null;
+    try {
+      digest = await sha256(bytes);
+      return bytesToHex(digest);
+    } finally {
+      zeroBytes(bytes);
+      if (digest) zeroBytes(digest);
+    }
+  }, []);
+
   const handleSignUp = useCallback(
     async (email: string, password: string, displayName: string) => {
       setLastError(null);
       const res = await signUpAccount(email, password, displayName);
+      accountPwdDigestRef.current = await hashForReuseCheck(password);
       setPendingEmail(email.trim());
       if (res.needsEmailVerification) {
         setStage('verify-email');
@@ -493,18 +520,19 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         await loadAccountState(res.user);
       }
     },
-    [loadAccountState, showToast]
+    [hashForReuseCheck, loadAccountState, showToast]
   );
 
   const handleSignIn = useCallback(
     async (email: string, password: string) => {
       setLastError(null);
       const res = await signInAccount(email, password);
+      accountPwdDigestRef.current = await hashForReuseCheck(password);
       if (res.user) {
         await loadAccountState(res.user);
       }
     },
-    [loadAccountState]
+    [hashForReuseCheck, loadAccountState]
   );
 
   const handleResendVerification = useCallback(async () => {
@@ -621,6 +649,14 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const completeMasterPasswordStep = useCallback(
     async (masterPassword: string, onProgress?: (label: string) => void): Promise<void> => {
       if (!user) throw new Error('Account session missing. Please sign in again.');
+      if (accountPwdDigestRef.current) {
+        const candidateDigest = await hashForReuseCheck(masterPassword);
+        if (candidateDigest === accountPwdDigestRef.current) {
+          throw new Error(
+            'Your Master Password must be DIFFERENT from your account login password to keep your vault zero-knowledge.'
+          );
+        }
+      }
 
       onProgress?.('Deriving key…');
       const { bundle, dek } = await initializeVaultKeyBundle(
@@ -684,6 +720,7 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [
       biometricStatus,
       flushPendingSharedImport,
+      hashForReuseCheck,
       preferences.deviceId,
       showToast,
       updatePreferences,
@@ -876,6 +913,7 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         vaultBundle.kdfParameters,
         onProgress
       );
+      setUnlockedViaRecovery(false);
       onProgress?.('Unlocking vault…');
       await finishUnlockWithDek(user, vaultBundle, dek);
       showToast('Vault unlocked.', 'success');
@@ -894,9 +932,10 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         vaultBundle.vaultId,
         secret
       );
+      setUnlockedViaRecovery(true);
       onProgress?.('Restoring vault…');
       await finishUnlockWithDek(user, vaultBundle, dek);
-      showToast('Vault restored with recovery key. Consider updating your master password.', 'success');
+      showToast('Vault restored with recovery key. Open Security → Change Master Password to reset it.', 'success');
     },
     [finishUnlockWithDek, showToast, user, vaultBundle]
   );
@@ -930,10 +969,22 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (res.cancelled || !res.dekBase64) return false;
 
     const dek = base64UrlToBytes(res.dekBase64);
+    setUnlockedViaRecovery(false);
     await finishUnlockWithDek(user, vaultBundle, dek);
     showToast('Unlocked with biometrics.', 'success');
     return true;
   }, [adapter, finishUnlockWithDek, showToast, updatePreferences, user, vaultBundle]);
+
+  const completePairingUnlock = useCallback(
+    async (dek: Uint8Array, deviceId: string) => {
+      if (!user || !vaultBundle) throw new Error('Account session or vault metadata missing.');
+      updatePreferences({ deviceId });
+      setUnlockedViaRecovery(false);
+      await finishUnlockWithDek(user, vaultBundle, dek);
+      showToast('Device paired & vault unlocked!', 'success');
+    },
+    [finishUnlockWithDek, showToast, updatePreferences, user, vaultBundle]
+  );
 
   const saveCredential = useCallback(
     async (
@@ -992,10 +1043,29 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       };
 
       const enc = await encryptCredentialRecord(record, subKeysRef.current);
-      const { synced, cachedLocally } = await saveAndQueueRecord(user.id, 'encrypted_credentials', enc);
-      if (!synced && !cachedLocally) {
+      const saveRes = await saveAndQueueRecord(user.id, 'encrypted_credentials', enc);
+      if (saveRes.conflict && saveRes.remoteConflictRecord) {
+        const remoteDec = await decryptCredentialRecord(
+          saveRes.remoteConflictRecord,
+          subKeysRef.current
+        ).catch(() => null);
+        if (remoteDec && !remoteDec.isDeleted) {
+          setCredentials((prev) => {
+            const filtered = prev.filter((r) => r.id !== remoteDec.id);
+            return [remoteDec, ...filtered].sort(
+              (a, b) => Date.parse(b.data.updatedAt) - Date.parse(a.data.updatedAt)
+            );
+          });
+        }
         throw new Error(
-          'Could not save encrypted credential to cloud or local storage. Check your internet connection and retry.'
+          saveRes.syncError ??
+            'A newer version of this credential exists on another device. Synced latest version — please review and re-apply your edit.'
+        );
+      }
+      if (!saveRes.synced && !saveRes.cachedLocally) {
+        throw new Error(
+          saveRes.syncError ||
+            'Could not save encrypted credential to cloud or local storage. Check your internet connection and retry.'
         );
       }
       setCredentials((prev) => {
@@ -1004,8 +1074,15 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           (a, b) => Date.parse(b.data.updatedAt) - Date.parse(a.data.updatedAt)
         );
       });
-      if (synced) updatePreferences({ lastSyncAt: now });
-      showToast(synced ? 'Credential encrypted & synced.' : 'Encrypted locally (sync queued).', 'success');
+      if (saveRes.synced) updatePreferences({ lastSyncAt: now });
+      showToast(
+        saveRes.synced
+          ? 'Credential encrypted & synced.'
+          : saveRes.syncError
+            ? `Saved locally (sync pending: ${saveRes.syncError})`
+            : 'Encrypted locally (sync queued).',
+        saveRes.synced ? 'success' : 'info'
+      );
       return record;
     },
     [credentials, showToast, updatePreferences, user, vaultBundle]
@@ -1040,21 +1117,20 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [saveCredential]
   );
 
+  // Local-only update: viewing/copying a credential never bumps revision or re-uploads to cloud
   const markCredentialAccessed = useCallback(
     async (record: CredentialRecord) => {
-      if (!user || !subKeysRef.current) return;
+      if (!subKeysRef.current) return;
       const now = new Date().toISOString();
       const updated: CredentialRecord = {
         ...record,
-        revision: record.revision + 1,
-        clientUpdatedAt: now,
         data: { ...record.data, lastAccessedAt: now },
       };
       setCredentials((prev) => prev.map((r) => (r.id === record.id ? updated : r)));
       const enc = await encryptCredentialRecord(updated, subKeysRef.current);
-      void saveAndQueueRecord(user.id, 'encrypted_credentials', enc);
+      void saveLocalOnlyRecord('encrypted_credentials', enc);
     },
-    [user]
+    []
   );
 
   const saveCategory = useCallback(
@@ -1182,15 +1258,26 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const changeMasterPassword = useCallback(
     async (currentPassword: string, newPassword: string) => {
       if (!user || !vaultBundle || !dekRef.current) throw new Error('Vault is locked.');
-      // Verify current master password locally first
-      const checkDek = await unwrapDekWithMasterPassword(
-        vaultBundle.wrappedDekByMaster,
-        vaultBundle.vaultId,
-        currentPassword,
-        vaultBundle.kdfSalt,
-        vaultBundle.kdfParameters
-      );
-      zeroBytes(checkDek);
+      if (accountPwdDigestRef.current) {
+        const candidateDigest = await hashForReuseCheck(newPassword);
+        if (candidateDigest === accountPwdDigestRef.current) {
+          throw new Error(
+            'Your Master Password must be DIFFERENT from your account login password.'
+          );
+        }
+      }
+
+      if (!unlockedViaRecovery) {
+        // Verify current master password locally first
+        const checkDek = await unwrapDekWithMasterPassword(
+          vaultBundle.wrappedDekByMaster,
+          vaultBundle.vaultId,
+          currentPassword,
+          vaultBundle.kdfSalt,
+          vaultBundle.kdfParameters
+        );
+        zeroBytes(checkDek);
+      }
 
       const rotated = await rotateMasterPasswordWrap(
         dekRef.current,
@@ -1205,9 +1292,15 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ...rotated,
       });
       setVaultBundle(updated);
-      showToast('Master password rotated without re-encrypting credentials.', 'success');
+      setUnlockedViaRecovery(false);
+      showToast(
+        unlockedViaRecovery
+          ? 'Master password reset successfully! All existing credentials remain safe.'
+          : 'Master password rotated without re-encrypting credentials.',
+        'success'
+      );
     },
-    [showToast, user, vaultBundle]
+    [hashForReuseCheck, showToast, unlockedViaRecovery, user, vaultBundle]
   );
 
   const rotateRecoveryKey = useCallback(
@@ -1333,6 +1426,109 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [vaultBundle]
   );
 
+  const importBackupRecords = useCallback(
+    async (
+      backupCreds: CredentialRecord[],
+      backupCats: CategoryRecord[]
+    ): Promise<{ importedCreds: number; importedCats: number; skippedDupes: number }> => {
+      if (!user || !vaultBundle || !subKeysRef.current) {
+        throw new Error('Unlock your vault before restoring a backup.');
+      }
+      const subKeys = subKeysRef.current;
+      const now = new Date().toISOString();
+
+      // 1. Import missing categories (remap IDs by normalized name if already present)
+      const catByName = new Map(
+        categories.map((c) => [c.data.name.trim().toLowerCase(), c.id])
+      );
+      const catIdMap = new Map<string, string>();
+      const addedCats: CategoryRecord[] = [];
+
+      for (const bCat of backupCats) {
+        if (bCat.isDeleted) continue;
+        const normName = bCat.data.name.trim().toLowerCase();
+        const existingId = catByName.get(normName);
+        if (existingId) {
+          catIdMap.set(bCat.id, existingId);
+          continue;
+        }
+        const newCat: CategoryRecord = {
+          id: generateUuid(),
+          vaultId: vaultBundle.vaultId,
+          revision: 1,
+          isDeleted: false,
+          clientUpdatedAt: now,
+          data: { ...bCat.data, updatedAt: now },
+        };
+        const enc = await encryptCategoryRecord(newCat, subKeys);
+        await saveAndQueueRecord(user.id, 'encrypted_categories', enc);
+        catIdMap.set(bCat.id, newCat.id);
+        catByName.set(normName, newCat.id);
+        addedCats.push(newCat);
+      }
+
+      const fallbackCatId =
+        categories.find((c) => c.data.name === 'Other')?.id ??
+        categories[0]?.id ??
+        addedCats[0]?.id;
+
+      // 2. Import credentials without duplicating existing service names
+      const takenNames = new Set(
+        credentials.map((c) => c.data.serviceName.trim().toLowerCase().replace(/\s+/g, ' '))
+      );
+      const addedCreds: CredentialRecord[] = [];
+      let skippedDupes = 0;
+
+      for (const bCred of backupCreds) {
+        if (bCred.isDeleted) continue;
+        const normName = bCred.data.serviceName.trim().toLowerCase().replace(/\s+/g, ' ');
+        if (takenNames.has(normName)) {
+          skippedDupes++;
+          continue;
+        }
+        const targetCatId = catIdMap.get(bCred.data.categoryId) ?? fallbackCatId;
+        if (!targetCatId) continue;
+        const newCred: CredentialRecord = {
+          id: generateUuid(),
+          vaultId: vaultBundle.vaultId,
+          revision: 1,
+          isDeleted: false,
+          clientUpdatedAt: now,
+          data: {
+            ...bCred.data,
+            categoryId: targetCatId,
+            updatedAt: now,
+          },
+        };
+        const enc = await encryptCredentialRecord(newCred, subKeys);
+        await saveAndQueueRecord(user.id, 'encrypted_credentials', enc);
+        takenNames.add(normName);
+        addedCreds.push(newCred);
+      }
+
+      if (addedCats.length > 0) {
+        setCategories((prev) => [...prev, ...addedCats]);
+      }
+      if (addedCreds.length > 0) {
+        setCredentials((prev) =>
+          [...addedCreds, ...prev].sort(
+            (a, b) => Date.parse(b.data.updatedAt) - Date.parse(a.data.updatedAt)
+          )
+        );
+      }
+      showToast(
+        `Restored ${addedCreds.length} credential(s) & ${addedCats.length} categor${addedCats.length === 1 ? 'y' : 'ies'}${skippedDupes > 0 ? ` (${skippedDupes} duplicate(s) skipped)` : ''}.`,
+        'success'
+      );
+      return {
+        importedCreds: addedCreds.length,
+        importedCats: addedCats.length,
+        skippedDupes,
+      };
+    },
+    [categories, credentials, showToast, user, vaultBundle]
+  );
+
   const deleteAccountPermanently = useCallback(
     async (masterPassword: string, onProgress?: (label: string) => void) => {
       if (!user?.email) throw new Error('Account session missing.');
@@ -1435,6 +1631,7 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     recordSharedHistoryEntry,
     pendingSharedCount,
     stagePendingSharedImport,
+    unlockedViaRecovery,
     changeMasterPassword,
     rotateRecoveryKey,
     toggleBiometrics,
@@ -1443,6 +1640,8 @@ export const LoxvltProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     refreshDevices,
     revokeDevice,
     exportDekForPairing,
+    completePairingUnlock,
+    importBackupRecords,
     verifyMasterPassword,
     deleteAccountPermanently,
   };
